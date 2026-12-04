@@ -94,4 +94,4 @@ different `*.wasmer.app` domain.
 - For zero-downtime data, keep using the managed Postgres database; do not
   rely on local SQLite or Edge volumes for the primary database.
 
-> Wasmer UI note: set Start command to `python run_gateway.py` so database readiness is initialised.
+> Frontend UI note: Start command must bind port 80 with --page-fallback to /opt/static_app/index.html.
