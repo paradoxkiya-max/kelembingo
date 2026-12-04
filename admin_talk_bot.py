@@ -182,22 +182,11 @@ async def handle_broadcast_message(update: Update, context: ContextTypes.DEFAULT
 # ═══════════════════════════════════════════════════════════════════
 # Main Entry Point
 # ═══════════════════════════════════════════════════════════════════
-def main():
+def create_application():
+    """Build the admin talk bot Application for polling or webhook delivery."""
     if not ADMIN_TALK_BOT_TOKEN:
         logger.error("ADMIN_TALK_BOT_TOKEN is not configured in environment.")
-        return
-
-    async def _pre_start():
-        b = Bot(token=ADMIN_TALK_BOT_TOKEN)
-        await b.delete_webhook(drop_pending_updates=True)
-        await asyncio.sleep(2)
-        me = await b.get_me()
-        logger.info(f"✅ Admin Talk bot connected: @{me.username}")
-
-    try:
-        asyncio.run(_pre_start())
-    except Exception as e:
-        logger.warning(f"Pre-start webhook cleanup note: {e}")
+        return None
 
     app = Application.builder().token(ADMIN_TALK_BOT_TOKEN).build()
 
@@ -214,7 +203,13 @@ def main():
         logger.error(f"Unhandled exception in Admin Talk Bot: {context.error}", exc_info=context.error)
 
     app.add_error_handler(_handle_error)
-    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    return app
+
+
+def main():
+    app = create_application()
+    if app is not None:
+        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == '__main__':
