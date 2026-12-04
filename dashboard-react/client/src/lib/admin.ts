@@ -38,6 +38,8 @@ export const adminApi = {
   banUser: (userId: string | number, banned: boolean) => adminFetch<{ ok?: boolean }>(`/api/admin/users/${encodeURIComponent(String(userId))}/ban`, { method: "PATCH", body: JSON.stringify({ banned }) }),
   notifyUser: (userId: string | number, text: string) => adminFetch<{ status?: string }>("/api/notify", { method: "POST", body: JSON.stringify({ user_id: Number(userId), text }) }),
   rounds: () => adminFetch<{ rounds?: AdminRound[]; count?: number }>("/api/rounds?limit=500"),
+  autoRounds: () => adminFetch<{ enabled: boolean }>("/api/admin/auto-rounds"),
+  setAutoRounds: (enabled: boolean) => adminFetch<{ ok?: boolean; enabled: boolean }>("/api/admin/auto-rounds", { method: "POST", body: JSON.stringify({ enabled }) }),
   deposits: () => adminFetch<AdminRecord[]>("/api/admin/deposits"),
   withdrawals: () => adminFetch<AdminRecord[]>("/api/admin/withdrawals"),
   status: () => adminFetch<{ online?: boolean; updatedAt?: string }>("/api/admin/status"),
