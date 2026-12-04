@@ -60,7 +60,7 @@ else:
 DEFAULT_STAKE_10 = int(os.getenv("DEFAULT_STAKE_10", 10))
 DEFAULT_STAKE_20 = int(os.getenv("DEFAULT_STAKE_20", 20))
 GAME_TIMER_SECONDS = int(os.getenv("GAME_TIMER_SECONDS", 35))
-SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "kelemsupportbot")
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "sela_supportbot")
 REFERRAL_BONUS = int(os.getenv("REFERRAL_BONUS", 10))
 BONUS_TO_ETB_RATE = int(os.getenv("BONUS_TO_ETB_RATE", 10))
 MIN_WITHDRAW = int(os.getenv("MIN_WITHDRAW", 50))
