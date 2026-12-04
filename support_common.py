@@ -1,9 +1,9 @@
 """
-Shared helpers for the Kelem support bots.
+Shared helpers for the Sela support bots.
 
 Two bots use this module:
-  • support_bot.py        — user-facing support bot (@kelemsupportbot)
-  • admin_support_bot.py  — admin-facing support bot (@kelemadminsupportbot)
+  • support_bot.py        — user-facing support bot (@sela_supportbot)
+  • admin_support_bot.py  — admin-facing support bot (@sela_admin_supportbot)
 
 State is persisted through the existing Firestore SQL emulator (config.db) so the
 two bot processes (and the rest of the platform) share the same store.
