@@ -1090,39 +1090,8 @@ async def handle_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ═══════════════════════════════════════════════════════════════════
 # Main
 # ═══════════════════════════════════════════════════════════════════
-def main():
-    import asyncio as _asyncio
-
-    async def _pre_start():
-        from telegram import Bot
-        from telegram import BotCommand
-        import asyncio as _aio
-        b = Bot(token=BOT_TOKEN)
-        await b.delete_webhook(drop_pending_updates=True)
-
-        commands = [
-            BotCommand("start", "Start the bot / Welcome"),
-            BotCommand("play", "Open the Bingo game"),
-            BotCommand("register", "Register with your phone number"),
-            BotCommand("balance", "Check your wallets"),
-            BotCommand("deposit", "Deposit ETB via TeleBirr"),
-            BotCommand("withdraw", "Withdraw ETB to TeleBirr"),
-            BotCommand("transfer", "Send ETB to another user"),
-            BotCommand("invite", "Get your referral link"),
-            BotCommand("leaderboard", "Top players by wins"),
-            BotCommand("history", "Your recent game history"),
-            BotCommand("stats", "Your personal game stats"),
-            BotCommand("support", "Contact support"),
-            BotCommand("help", "How to play"),
-            BotCommand("cancel", "Cancel current action"),
-        ]
-        await b.set_my_commands(commands)
-        logger.info("✅ Bot commands registered in Telegram menu")
-
-        me = await b.get_me()
-        logger.info(f"✅ Game bot connected: @{me.username}")
-
-        _asyncio.run(_pre_start())
+def create_application():
+    """Build the game bot Application for polling or webhook delivery."""
     preload_bot_content(db)
     app = Application.builder().token(BOT_TOKEN).read_timeout(30).write_timeout(30).connect_timeout(30).pool_timeout(30).build()
 
@@ -1265,7 +1234,11 @@ def main():
         logger.error(f"Unhandled exception: {context.error}", exc_info=context.error)
 
     app.add_error_handler(_handle_error)
-    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    return app
+
+
+def main():
+    create_application().run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == '__main__':
