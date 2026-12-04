@@ -2,6 +2,11 @@ import os
 import sys
 import json
 import uuid
+
+# Wasmer Edge injects DB_* credentials; normalize them into DATABASE_URL before
+# it is read below. No-op everywhere else.
+import wasmer_env  # noqa: F401
+
 from datetime import datetime, date, timezone
 import logging
 import sqlalchemy
