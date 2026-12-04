@@ -94,4 +94,4 @@ different `*.wasmer.app` domain.
 - For zero-downtime data, keep using the managed Postgres database; do not
   rely on local SQLite or Edge volumes for the primary database.
 
-> Frontend UI note: Start command must bind port 80 with --page-fallback to /opt/static_app/index.html.
+> Webhook mode: set TELEGRAM_WEBHOOK_SECRET and register setWebhook to /telegram/game and /telegram/admin.
