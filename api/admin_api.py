@@ -964,6 +964,17 @@ async def _game_loop(round_id: str):
         _active_game_tasks.pop(round_id, None)
 
 
+def _auto_rounds_enabled_sync() -> bool:
+    """Admin-controlled switch for automatic idle-round creation."""
+    try:
+        doc = db.collection('system').document('runtime').get()
+        if not doc.exists:
+            return False
+        return bool((doc.to_dict() or {}).get('auto_rounds', False))
+    except Exception:
+        return False
+
+
 def _start_game_loop(round_id: str):
     """Start a background game loop for a round if one isn't already running.
 
@@ -1021,17 +1032,20 @@ async def start_background_monitor():
                             _start_game_loop(rid)
 
                     # ── Continuous Loop Enforcement ──
-                    # Ensure every stake has an active round (selecting or playing).
-                    active_stakes = set()
-                    for doc in selecting_docs + playing_docs:
-                        rd = doc.to_dict()
-                        s = rd.get('stake', DEFAULT_STAKE)
-                        active_stakes.add(s)
-                    for stake_val in VALID_STAKES:
-                        if stake_val not in active_stakes:
-                            result = await engine.create_round(stake=stake_val)
-                            if 'id' in result:
-                                _start_game_loop(result['id'])
+                    # Only auto-create idle rounds while the admin allows it.
+                    # When disabled, rounds are created on demand by /api/rounds/create
+                    # when a player opens the game, avoiding empty background rounds.
+                    if await asyncio.to_thread(_auto_rounds_enabled_sync):
+                        active_stakes = set()
+                        for doc in selecting_docs + playing_docs:
+                            rd = doc.to_dict()
+                            s = rd.get('stake', DEFAULT_STAKE)
+                            active_stakes.add(s)
+                        for stake_val in VALID_STAKES:
+                            if stake_val not in active_stakes:
+                                result = await engine.create_round(stake=stake_val)
+                                if 'id' in result:
+                                    _start_game_loop(result['id'])
 
                 except Exception as e:
                     logger.warning(f"Error in background monitor: {e}")
@@ -2326,6 +2340,22 @@ async def admin_set_status(req: SystemStatusRequest):
         'updatedAt': datetime.now(tz=timezone.utc).isoformat()
     })
     return {"ok": True, "online": req.online}
+
+
+@app.get("/api/admin/auto-rounds")
+async def admin_get_auto_rounds():
+    return {"enabled": await asyncio.to_thread(_auto_rounds_enabled_sync)}
+
+
+@app.post("/api/admin/auto-rounds")
+async def admin_set_auto_rounds(request: Request):
+    payload = await request.json()
+    enabled = bool(payload.get("enabled"))
+    await asyncio.to_thread(lambda: db.collection('system').document('runtime').set(
+        {'auto_rounds': enabled}, merge=True
+    ))
+    logger.info("[Admin] Auto-round creation set to %s", enabled)
+    return {"ok": True, "enabled": enabled}
 
 
 @app.get("/api/admin/settings")
