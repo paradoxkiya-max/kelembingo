@@ -61,7 +61,7 @@ ALLOWED_ORIGIN_SUFFIXES = []
 # ─── Socket.IO Server ───
 sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=ALLOWED_ORIGINS)
 
-app = FastAPI(title="Kelem Bingo Admin API", version="2.0.0")
+app = FastAPI(title="Sela Bingo Admin API", version="2.0.0")
 
 
 
