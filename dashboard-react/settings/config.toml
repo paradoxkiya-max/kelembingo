@@ -1,0 +1,11 @@
+[general]
+host = "::"
+port = 8080
+root = "/public"
+log-level = "error"
+cache-control-headers = true
+compression = true
+directory-listing = false
+page-fallback = "/index.html"
+redirect-trailing-slash = true
+compression-static = true
