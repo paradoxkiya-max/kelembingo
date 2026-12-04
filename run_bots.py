@@ -179,7 +179,7 @@ if __name__ == "__main__":
     if RENDER_API_ONLY and USE_GATEWAY:
         logger.warning("⚠️ Both RENDER_API_ONLY and USE_GATEWAY are true; USE_GATEWAY takes precedence and bot polling will start.")
 
-    logger.info("🚀 Starting Kelem Bingo Bot Service...")
+    logger.info("🚀 Starting Sela Bingo Bot Service...")
     processes = _start_configured_workers()
 
     if USE_GATEWAY:
