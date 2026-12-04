@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy KelemBingo's Firestore-style SQL adapter tables to PostgreSQL.
+"""Copy SelaBingo's Firestore-style SQL adapter tables to PostgreSQL.
 
 The utility is intentionally separate from the runtime. It reads SOURCE_DATABASE_URL
 and TARGET_DATABASE_URL from the environment, supports --dry-run, and never deletes
