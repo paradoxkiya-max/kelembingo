@@ -19,13 +19,13 @@ to one instance.
 
 ## Files added
 
-- `main.py` — ASGI entrypoint exposing `app` for Wasmer's Python detector.
-- `wasmer_api.py` — explicit Uvicorn runner for local testing.
-- `wasmer_env.py` — converts Wasmer's `DB_*` variables into `DATABASE_URL` and
+- `main.py` â€” ASGI entrypoint exposing `app` for Wasmer's Python detector.
+- `wasmer_api.py` â€” explicit Uvicorn runner for local testing.
+- `wasmer_env.py` â€” converts Wasmer's `DB_*` variables into `DATABASE_URL` and
   applies safe stateless defaults. Imported before `firestore_db`.
-- `requirements-wasmer.txt` — WASIX-friendly dependencies (pg8000 instead of
+- `requirements-wasmer.txt` â€” WASIX-friendly dependencies (pg8000 instead of
   psycopg2, no OCR/TTS tooling).
-- `app.yaml` — backend app config with managed Postgres.
+- `app.yaml` â€” backend app config with managed Postgres.
 
 ## Backend steps
 
@@ -93,3 +93,5 @@ different `*.wasmer.app` domain.
   part of the runtime gateway.
 - For zero-downtime data, keep using the managed Postgres database; do not
   rely on local SQLite or Edge volumes for the primary database.
+
+> Wasmer UI note: set Start command to `python run_gateway.py` so database readiness is initialised.
