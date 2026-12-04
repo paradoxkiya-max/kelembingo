@@ -33,7 +33,7 @@ if not _RAW_DATABASE_URL:
     DATABASE_URL = "sqlite:///kelembingo.db"
 else:
     DATABASE_URL = _RAW_DATABASE_URL
-    if _REQUIRE_POSTGRES and not DATABASE_URL.startswith(("postgresql://", "postgres://")):
+    if _REQUIRE_POSTGRES and not DATABASE_URL.startswith(("postgresql://", "postgres://", "postgresql+")):
         raise RuntimeError("DATABASE_URL must use PostgreSQL/Supabase for this service")
 
 if DATABASE_URL.startswith("postgres://"):
