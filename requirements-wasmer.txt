@@ -1,0 +1,12 @@
+# Wasmer Edge (WASIX) friendly dependency set.
+# Differences from requirements.txt:
+#   * pg8000 replaces psycopg2-binary (pure Python, no libpq/native build).
+#   * tesseract/gTTS tooling is only used by tools/ scripts, so it is omitted.
+python-dotenv>=1.0.1
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.10.0
+httpx>=0.27.0
+sqlalchemy>=2.0.0
+pg8000>=1.30.0
+python-socketio>=5.11.0
