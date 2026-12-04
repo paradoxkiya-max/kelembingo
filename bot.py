@@ -753,7 +753,7 @@ async def handle_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
     count = await user_manager.get_referral_count(uid)
 
     share_text = quote(
-        f"🎮 Join me on Kelem Bingo and let's win together! Play now:"
+        f"🎮 Join me on Sela Bingo and let's win together! Play now:"
     )
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton(
@@ -1225,7 +1225,7 @@ def create_application():
     app.add_handler(CallbackQueryHandler(admin_approve_withdraw, pattern="^approve_withdraw_"))
     app.add_handler(CallbackQueryHandler(admin_reject_withdraw, pattern="^reject_withdraw_"))
 
-    logger.info("🎯 Kelem Bingo Bot starting...")
+    logger.info("🎯 Sela Bingo Bot starting...")
 
     async def _handle_error(update, context):
         from telegram.error import Conflict
