@@ -94,4 +94,4 @@ different `*.wasmer.app` domain.
 - For zero-downtime data, keep using the managed Postgres database; do not
   rely on local SQLite or Edge volumes for the primary database.
 
-> Webhook mode: set TELEGRAM_WEBHOOK_SECRET and register setWebhook to /telegram/game and /telegram/admin.
+> Frontend rebuild: VITE_GATEWAY_URL must be enabled for Build so the Mini App and admin login reach the backend.
