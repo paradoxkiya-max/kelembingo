@@ -1,4 +1,4 @@
-# KelemBingo UI parity direction
+# SelaBingo UI parity direction
 
 ## Ground-truth reference
 
@@ -30,7 +30,7 @@ Keep Inter and the legacy scale: compact uppercase micro-labels, 10–12px metad
 
 ## Brand essence
 
-KelemBingo is a Telegram-native Ethiopian bingo game for fast, transparent ETB rounds, differentiated by live multiplayer play, visible Derash math, and a compact arcade board. Personality: **direct, energetic, trustworthy**.
+SelaBingo is a Telegram-native Ethiopian bingo game for fast, transparent ETB rounds, differentiated by live multiplayer play, visible Derash math, and a compact arcade board. Personality: **direct, energetic, trustworthy**.
 
 ## Brand voice
 
@@ -38,4 +38,4 @@ Headlines and labels stay short and operational. CTAs say what will happen: “P
 
 ## Signature brand color
 
-KelemBingo orange `#FF8C00` is reserved for primary action, cartela headers, and selected game emphasis.
+SelaBingo orange `#FF8C00` is reserved for primary action, cartela headers, and selected game emphasis.
