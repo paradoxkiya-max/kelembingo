@@ -1,4 +1,4 @@
-# KelemBingo UI and Payment-Flow Audit
+# SelaBingo UI and Payment-Flow Audit
 
 ## Scope and conclusion
 
