@@ -1,5 +1,5 @@
 """
-Kelem Admin Support Bot — @kelemadminsupportbot
+Sela Admin Support Bot — @sela_admin_supportbot
 
 Only the admin (ADMIN_CHAT_ID) may use this bot. It receives notifications of
 new user support messages and lets the admin reply to any player. Replies are
