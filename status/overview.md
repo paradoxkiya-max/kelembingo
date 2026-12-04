@@ -2,7 +2,7 @@
 
 ## What This App Is
 
-Kelem Bingo is a **Telegram Mini App** (TMA) — a real-time multiplayer Bingo game where users:
+Sela Bingo is a **Telegram Mini App** (TMA) — a real-time multiplayer Bingo game where users:
 1. Open the web app from a Telegram bot (`bot.py`)
 2. Join rounds by selecting cartelas (bingo cards) during a 35s selection window
 3. Watch numbers get called automatically every 5s
