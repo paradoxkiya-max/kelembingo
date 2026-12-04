@@ -1,5 +1,5 @@
 """
-JSON backup / restore for Kelem Bingo.
+JSON backup / restore for Sela Bingo.
 
 The platform runs on Render's free plan, whose filesystem is wiped on every
 deploy. To survive deploys we keep a single JSON snapshot of the whole
@@ -48,7 +48,7 @@ BACKUP_CHAT_ID = int(os.getenv("BACKUP_CHAT_ID") or os.getenv("ADMIN_CHAT_ID", "
 _API = f"https://api.telegram.org/bot{BACKUP_BOT_TOKEN}"
 _FILE_API = f"https://api.telegram.org/file/bot{BACKUP_BOT_TOKEN}"
 
-_CAPTION_PREFIX = "Kelem Bingo backup"
+_CAPTION_PREFIX = "Sela Bingo backup"
 _HTTP_TIMEOUT = 60.0
 
 
