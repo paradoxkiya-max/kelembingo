@@ -4,4 +4,4 @@ owner: paradoxkiya-max
 package: .
 
 env:
-  VITE_GATEWAY_URL: "https://kelembingo-api-paradoxkiya-max.wasmer.app"
+  VITE_GATEWAY_URL: "https://sela-70902.wasmer.app"
