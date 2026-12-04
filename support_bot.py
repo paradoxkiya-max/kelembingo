@@ -1,5 +1,5 @@
 """
-Kelem User Support Bot — @kelemsupportbot
+Sela User Support Bot — @sela_supportbot
 
 Users message this bot to reach support. Each user may send at most
 DAILY_QUESTION_LIMIT (3) support messages per day. Every accepted message is
@@ -26,7 +26,7 @@ from config import db  # noqa: F401
 import support_common as sc
 
 # Public admin username shown to users who want to reach the admin directly.
-ADMIN_PUBLIC_USERNAME = "Kelembingo"
+ADMIN_PUBLIC_USERNAME = "Selabingo"
 
 ADMIN_KEYBOARD = InlineKeyboardMarkup([
     [InlineKeyboardButton("👤 አስተዳዳሪውን ያነጋግሩ", url=f"https://t.me/{ADMIN_PUBLIC_USERNAME}")],
@@ -36,7 +36,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup([
 ADMIN_CONTACT_AM = f"የበለጠ ማውራት ከፈለጉ አስተዳዳሪውን ያነጋግሩ: @{ADMIN_PUBLIC_USERNAME}"
 
 WELCOME = (
-    "👋 *Kelem Support*\n\n"
+    "👋 *Sela Support*\n\n"
     "Send us your question or problem and our team will reply here.\n\n"
     f"ℹ️ You can send up to *{sc.DAILY_QUESTION_LIMIT} messages per day*.\n\n"
     f"{ADMIN_CONTACT_AM}"
