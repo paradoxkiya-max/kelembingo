@@ -8,7 +8,7 @@ env:
   COMBINED_SERVICE: "false"
   USE_GATEWAY: "false"
   RENDER_API_ONLY: "true"
-  GAME_ENGINE_ENABLED: "false"
+  GAME_ENGINE_ENABLED: "true"
   ROOM_PROTOCOL_ENABLED: "true"
   PORT: "80"
 
