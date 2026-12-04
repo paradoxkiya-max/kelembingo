@@ -20,9 +20,9 @@ _cache_ttl = 60  # seconds
 DEFAULTS = {
     # ── Welcome ──
     "welcome_registered": "👋 Welcome back, {name}!\n\n💰 Main Wallet: *{balance} ETB*\n🎮 Play Wallet: *{play_wallet} ETB*\n\nTap Play to start the game!",
-    "welcome_new": "👋 Welcome to Kelem Bingo! Choose an Option below.",
+    "welcome_new": "👋 Welcome to Sela Bingo! Choose an Option below.",
     "welcome_new_amharic": "🎮 ጨዋታውን ለመጀመር ከታች ያለውን Play የሚለውን ይጫኑ::\n(Click Play below to start the game)",
-    "welcome_banner_caption": "👋 Welcome to Kelem Bingo! Choose an Option below.",
+    "welcome_banner_caption": "👋 Welcome to Sela Bingo! Choose an Option below.",
 
     # ── Play ──
     "play_wallet_info": "💰 Your Play Wallet: *{play_wallet} ETB*\n\n🎯 Stake: *10 ETB* per cartela (max 2)\n🏆 Derash: *(Cartelas × Stake × 0.80) / Winners*\n\nTap below to open the game:",
@@ -91,8 +91,8 @@ DEFAULTS = {
     "bonus_convert_failed": "❌ Conversion failed. No bonus available.",
 
     # ── Invite ──
-    "invite_link": "🔗 *Invite Friends*\n\nShare your personal link and invite your friends to play Kelem Bingo:\n\n`{link}`\n\n👥 Friends invited: *{count}*\n\nTap *Share invite link* below, or copy the link and send it to your friends!",
-    "referral_joined": "🎉 *New Friend Joined!*\n\n{name} just joined Kelem Bingo using your invite link.\n\nKeep inviting friends to grow the game!",
+    "invite_link": "🔗 *Invite Friends*\n\nShare your personal link and invite your friends to play Sela Bingo:\n\n`{link}`\n\n👥 Friends invited: *{count}*\n\nTap *Share invite link* below, or copy the link and send it to your friends!",
+    "referral_joined": "🎉 *New Friend Joined!*\n\n{name} just joined Sela Bingo using your invite link.\n\nKeep inviting friends to grow the game!",
 
     # ── Support ──
     "support_info": "🆘 Need help?\n\n👇 For any questions or feedback 👇\n\n👤 @{support_username}",
@@ -116,7 +116,7 @@ DEFAULTS = {
     "cancel": "Cancelled.",
 
     # ── Instruction ──
-    "instruction": "📖 *How to Play Kelem Bingo*\n\n1️⃣ Tap *Play 🎮* and choose your stake (10 or 20 ETB)\n2️⃣ Pick up to *2 cartelas* during the *45-second selection window*\n3️⃣ When the round starts, a new number is called every *5 seconds*\n4️⃣ Mark called numbers on your card — the center is a *free space*\n5️⃣ Complete a full *row, column, or diagonal*, then tap *BINGO* to claim the win!\n\n🏆 *Derash (Prize):* the winner takes *80%* of the total stake pool\n👥 The more players in a round, the bigger the Derash\n\n💰 *Wallets*\n• *Main Wallet* — deposit & withdraw via TeleBirr\n• *Play Wallet* — move funds here to join rounds\n\n🔗 *Invite:* share your link and invite friends to play\n📤 *Transfer:* send funds to another user by ID\n🔄 *Convert Bonus:* turn bonus coins into Play Wallet balance\n\nNeed help? Type /support anytime.",
+    "instruction": "📖 *How to Play Sela Bingo*\n\n1️⃣ Tap *Play 🎮* and choose your stake (10 or 20 ETB)\n2️⃣ Pick up to *2 cartelas* during the *45-second selection window*\n3️⃣ When the round starts, a new number is called every *5 seconds*\n4️⃣ Mark called numbers on your card — the center is a *free space*\n5️⃣ Complete a full *row, column, or diagonal*, then tap *BINGO* to claim the win!\n\n🏆 *Derash (Prize):* the winner takes *80%* of the total stake pool\n👥 The more players in a round, the bigger the Derash\n\n💰 *Wallets*\n• *Main Wallet* — deposit & withdraw via TeleBirr\n• *Play Wallet* — move funds here to join rounds\n\n🔗 *Invite:* share your link and invite friends to play\n📤 *Transfer:* send funds to another user by ID\n🔄 *Convert Bonus:* turn bonus coins into Play Wallet balance\n\nNeed help? Type /support anytime.",
 
     # ── Admin Confirmations ──
     "admin_deposit_not_found": "❌ Deposit not found.",
@@ -229,7 +229,7 @@ _CONFIG_DEFAULTS = {
     'cfg_withdraw_cooldown_hours': 4,
     'cfg_referral_bonus': 10,
     'cfg_bonus_to_etb_rate': 10,
-    'cfg_support_username': 'kelemsupportbot',
+    'cfg_support_username': 'sela_supportbot',
 }
 
 
