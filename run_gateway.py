@@ -39,7 +39,7 @@ def initialize_database() -> None:
 
 
 def main():
-    logger.info("🚀 Starting Kelem Bingo Gateway Service (API + Socket.IO + Embedded Engine)...")
+    logger.info("🚀 Starting Sela Bingo Gateway Service (API + Socket.IO + Embedded Engine)...")
 
     # Import the FastAPI app and register a non-blocking startup task. The
     # liveness port must bind even when a fresh PostgreSQL restore is large.
