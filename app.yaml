@@ -1,0 +1,21 @@
+kind: wasmer.io/App.v0
+name: kelembingo-api
+owner: paradoxkiya-max
+package: .
+
+env:
+  PYTHONUNBUFFERED: "1"
+  COMBINED_SERVICE: "false"
+  USE_GATEWAY: "false"
+  RENDER_API_ONLY: "true"
+  GAME_ENGINE_ENABLED: "false"
+  ROOM_PROTOCOL_ENABLED: "true"
+  PORT: "80"
+
+capabilities:
+  database:
+    engine: postgres
+
+locality:
+  regions:
+    - fr-roub1
