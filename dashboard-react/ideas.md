@@ -1,6 +1,6 @@
-# KelemBingo React rebuild — ground-truth design reference
+# SelaBingo React rebuild — ground-truth design reference
 
-This is a replication-focused rebuild. The existing KelemBingo player Mini App and admin dashboard are the visual source of truth; fidelity to their current dark glass UI, compact mobile geometry, orange-led action hierarchy, and bingo-specific semantic colors takes precedence over introducing a new visual direction.
+This is a replication-focused rebuild. The existing SelaBingo player Mini App and admin dashboard are the visual source of truth; fidelity to their current dark glass UI, compact mobile geometry, orange-led action hierarchy, and bingo-specific semantic colors takes precedence over introducing a new visual direction.
 
 ## Ground-truth reference
 
@@ -14,7 +14,7 @@ React components will replace DOM fragments and global handlers, while preservin
 
 ## Brand mark
 
-The existing orange “B” mark is retained as the recognizable KelemBingo symbol. The rebuild may use a generated transparent Bingo mark only where it improves fidelity, but it must remain a bold symbol without replacing the existing wordmark or altering the established orange identity.
+The existing orange “B” mark is retained as the recognizable SelaBingo symbol. The rebuild may use a generated transparent Bingo mark only where it improves fidelity, but it must remain a bold symbol without replacing the existing wordmark or altering the established orange identity.
 
 ## Style decisions
 
