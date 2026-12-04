@@ -509,16 +509,23 @@ class RoundEngine:
         if not player_cartelas:
             return None
         user_ids = list(player_cartelas.keys())
-        winner_uid = _SECURE_RANDOM.choice(user_ids)
-        entries = player_cartelas[winner_uid]
-        entry = _SECURE_RANDOM.choice(entries)
-        patterns = self._entry_patterns(entry)
-        pattern = _SECURE_RANDOM.choice(patterns)
-        return {
-            'user_id': winner_uid,
-            'cartela_number': entry['cartela_number'],
-            'pattern': pattern,
-        }
+        _SECURE_RANDOM.shuffle(user_ids)
+        for winner_uid in user_ids:
+            entries = player_cartelas.get(winner_uid) or []
+            if not entries:
+                continue
+            entry = _SECURE_RANDOM.choice(entries)
+            patterns = self._entry_patterns(entry)
+            if not patterns:
+                continue
+            pattern = _SECURE_RANDOM.choice(patterns)
+            return {
+                'user_id': winner_uid,
+                'cartela_number': entry['cartela_number'],
+                'pattern': pattern,
+            }
+        logger.warning("No usable cartela pattern available for predetermined winner")
+        return None
 
     def _pick_target_winner(self, player_cartelas: Dict[str, List[dict]],
                              called_numbers: List[int],
@@ -542,6 +549,8 @@ class RoundEngine:
             return None
         min_missing = min(c['missing'] for c in candidates)
         tier = [c for c in candidates if c['missing'] == min_missing]
+        if not tier:
+            return None
         return _SECURE_RANDOM.choice(tier)
 
     async def _db(self, call):
@@ -637,9 +646,9 @@ class RoundEngine:
             if scored:
                 best_score = max(score for _, score in scored)
                 suspense_band = [candidate for candidate, score in scored if score >= best_score * 0.70]
-                number = _SECURE_RANDOM.choice(suspense_band)
+                number = _SECURE_RANDOM.choice(suspense_band or scored or available or [number])
             else:
-                number = _SECURE_RANDOM.choice(available)
+                number = _SECURE_RANDOM.choice(available or [number])
         else:
             # Phase 2: call the selected winner's remaining pattern numbers.
             picked = next(
