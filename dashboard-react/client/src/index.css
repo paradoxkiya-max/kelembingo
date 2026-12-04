@@ -1,4 +1,4 @@
-/* Ground-truth style: KelemBingo dark glass UI, #0D1117 base, orange action color, compact Telegram Mini App geometry. */
+/* Ground-truth style: SelaBingo dark glass UI, #0D1117 base, orange action color, compact Telegram Mini App geometry. */
 @import "tailwindcss";
 @import "tw-animate-css";
 @custom-variant dark (&:is(.dark *));
