@@ -1,4 +1,4 @@
-# Kelem Bingo
+# Sela Bingo
 
 Real-time multiplayer Telegram Bingo platform. Players open a Telegram Mini App
 to join rounds, pick cartelas, and watch numbers called live. Admins manage
@@ -104,8 +104,8 @@ kelembingo/
 ├── run_bots.py            # Production entry point (launches everything)
 ├── bot.py                 # Main game bot (registration, wallet, invites, webapp link)
 ├── admin_bot.py           # Admin game bot (approve deposits/withdrawals)
-├── support_bot.py         # User support bot (@kelemsupportbot)
-├── admin_support_bot.py   # Admin support bot (@kelemadminsupportbot)
+├── support_bot.py         # User support bot (@sela_supportbot)
+├── admin_support_bot.py   # Admin support bot (@sela_admin_supportbot)
 ├── support_common.py      # Shared support helpers + hard-coded support tokens
 ├── backup_common.py       # JSON backup/restore via @kelembackupbot
 ├── config.py              # Env vars + Firebase mocking + db init
@@ -161,8 +161,8 @@ This means every database read/write flows through the FastAPI backend into SQL.
 |-----|----------|--------------|---------|
 | Game        | *(your bot)*            | `BOT_TOKEN` (env)        | Registration, wallet, invites, opens the Mini App |
 | Admin        | *(your bot)*            | `ADMIN_BOT_TOKEN` (env)  | Approve/reject deposits & withdrawals |
-| Support      | `@kelemsupportbot`      | hard-coded (`support_common.py`) | Users send support messages (3/day), forwarded to admin |
-| Admin support| `@kelemadminsupportbot` | hard-coded (`support_common.py`) | Admin replies to players without exposing their account |
+| Support      | `@sela_supportbot`      | hard-coded (`support_common.py`) | Users send support messages (3/day), forwarded to admin |
+| Admin support| `@sela_admin_supportbot` | hard-coded (`support_common.py`) | Admin replies to players without exposing their account |
 | Backup       | `@kelembackupbot`       | hard-coded (`backup_common.py`)  | Stores JSON DB snapshots (see [Backup](#data-backup--restore)) |
 
 The admin's Telegram user id (`ADMIN_CHAT_ID`) is used to authorize the admin
@@ -229,7 +229,7 @@ WEBAPP_URL=https://your-app.onrender.com
 | `WEBAPP_URL` | ➖ | `https://kelembingo.vercel.app/game` | Public URL of the Mini App |
 | `BACKEND_URL` | ➖ | — | Backend API URL (auto-detected by `env.js`) |
 | `RENDER_API_ONLY` | ➖ | — | Set `true` on Render to skip static file serving (saves RAM) |
-| `SUPPORT_USERNAME` | ➖ | `kelemsupportbot` | Support handle shown in the game bot |
+| `SUPPORT_USERNAME` | ➖ | `sela_supportbot` | Support handle shown in the game bot |
 | `TELEBIRR_NUMBER` | ➖ | `+251911000000` | Deposit destination number |
 | `DEFAULT_STAKE_10` / `DEFAULT_STAKE_20` | ➖ | `10` / `20` | Stake presets |
 | `GAME_TIMER_SECONDS` | ➖ | `35` | Selection window |
