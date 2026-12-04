@@ -113,18 +113,8 @@ async def _notify_admin(user, text, ticket_id):
     )
 
 
-def main():
-    import asyncio as _asyncio
-
-    async def _pre_start():
-        b = Bot(token=sc.SUPPORT_BOT_TOKEN)
-        await b.delete_webhook(drop_pending_updates=True)
-        await _asyncio.sleep(5)
-        me = await b.get_me()
-        logger.info(f"✅ Support bot connected: @{me.username}")
-
-    _asyncio.run(_pre_start())
-
+def create_application():
+    """Build the support bot Application for polling or webhook delivery."""
     app = Application.builder().token(sc.SUPPORT_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", start))
@@ -138,7 +128,11 @@ def main():
         logger.error(f"Unhandled exception: {context.error}", exc_info=context.error)
 
     app.add_error_handler(_handle_error)
-    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    return app
+
+
+def main():
+    create_application().run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 
 if __name__ == '__main__':
