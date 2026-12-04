@@ -44,6 +44,9 @@ def main():
     # Import the FastAPI app and register a non-blocking startup task. The
     # liveness port must bind even when a fresh PostgreSQL restore is large.
     from api.admin_api import app as fastapi_app, socket_app
+    from telegram_webhook import router as telegram_router
+
+    fastapi_app.include_router(telegram_router)
 
     @fastapi_app.on_event("startup")
     async def start_database_initialization():
