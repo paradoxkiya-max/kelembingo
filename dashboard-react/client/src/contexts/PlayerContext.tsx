@@ -104,7 +104,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           clearPlayerSession();
           setPlayer(null);
           setTelegramState("auth-failed");
-          setAuthError("Your Telegram session expired. Please reopen KelemBingo from the bot.");
+          setAuthError("Your Telegram session expired. Please reopen SelaBingo from the bot.");
           setLoading(false);
           return false;
         }
