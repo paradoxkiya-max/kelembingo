@@ -20,7 +20,7 @@ assert 'document.data' in gateway and 'createdAt' in gateway
 assert 'amount < 50' not in wallet
 assert 'The bot will apply the live minimum' in wallet
 assert 'Open the Telegram bot, choose Register Now' in wallet
-assert 'Use the same three steps as the KelemBingo bot' in wallet
+assert 'Use the same three steps as the SelaBingo bot' in wallet
 assert 'playerApi.validateWithdrawal' in wallet
 assert 'validation.message' in wallet
 assert "botText('name_prompt'" in wallet
