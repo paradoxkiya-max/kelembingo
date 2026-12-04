@@ -1,6 +1,6 @@
-# KelemBingo Reference-Inspired Room Protocol Contract
+# SelaBingo Reference-Inspired Room Protocol Contract
 
-This is an additive rebuild. The public `bingo-ethiopia` repository remains untouched in `/home/ubuntu/bingo-ethiopia-reference`, and KelemBingo’s pre-change baseline is preserved by the local branch `backup/pre-room-protocol-c907b94` and tag `pre-room-protocol-c907b94`.
+This is an additive rebuild. The public `bingo-ethiopia` repository remains untouched in `/home/ubuntu/bingo-ethiopia-reference`, and SelaBingo’s pre-change baseline is preserved by the local branch `backup/pre-room-protocol-c907b94` and tag `pre-room-protocol-c907b94`.
 
 ## Preserved invariants
 
