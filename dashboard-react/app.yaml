@@ -1,0 +1,7 @@
+kind: wasmer.io/App.v0
+name: kelembingo-frontend
+owner: paradoxkiya-max
+package: .
+
+env:
+  VITE_GATEWAY_URL: "https://kelembingo-api-paradoxkiya-max.wasmer.app"
