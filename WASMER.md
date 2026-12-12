@@ -1,14 +1,15 @@
 # Wasmer Edge deployment
 
-This branch adds a **stateless gateway-only** deployment for Wasmer Edge while
-keeping the original Render/Render-Compose deployment intact.
+This branch deploys the stateless API gateway to Wasmer Edge and supports
+Telegram webhook delivery for the main game bot.
 
 ## What runs where
 
 | Component | Host | Notes |
 |---|---|---|
 | FastAPI + Socket.IO gateway (`api/admin_api.py`) | Wasmer Edge | Stateless, auto-scaled, managed Postgres |
-| Telegram bots | **Still needs an always-on host** (Render/Docker/VM) | Wasmer Edge instances are ephemeral; bot polling needs a persistent worker |
+| Main game bot | Wasmer Edge | Receives updates at `/telegram/game`; no long-polling worker is started |
+| Other Telegram bots | Webhook or persistent worker host | The API-only entrypoint does not start their polling workers |
 | React frontend (`dashboard-react/`) | Wasmer Edge static site | Built with Vite, served from `dist/public` |
 
 The app's round loop (`GAME_ENGINE_ENABLED`) is **disabled by default on
@@ -23,6 +24,8 @@ to one instance.
 - `wasmer_api.py` â€” explicit Uvicorn runner for local testing.
 - `wasmer_env.py` â€” converts Wasmer's `DB_*` variables into `DATABASE_URL` and
   applies safe stateless defaults. Imported before `firestore_db`.
+- `telegram_webhook.py` â€” registers the main bot webhook and validates
+  Telegram secret-token headers.
 - `requirements-wasmer.txt` â€” WASIX-friendly dependencies (pg8000 instead of
   psycopg2, no OCR/TTS tooling).
 - `app.yaml` â€” backend app config with managed Postgres.
@@ -34,13 +37,8 @@ to one instance.
    iwr win.wasmer.io -useb | iex
    wasmer login
    ```
-2. Use the WASIX-friendly requirements file before deploying (Wasmer's Python
-   detector reads `requirements.txt`):
-   ```bash
-   cp requirements-wasmer.txt requirements.txt
-   ```
-   (On the Render deployment, keep the original `requirements.txt` with
-   `psycopg2-binary`.)
+2. Ensure the deployed `requirements.txt` includes the Wasmer-compatible
+   dependencies, including `python-telegram-bot` for webhook handling.
 3. Build the frontend first (see below) so you know the public URL, then
    deploy:
    ```bash
@@ -56,6 +54,13 @@ to one instance.
    wasmer app secrets create ADMIN_AUTH_SECRET
    wasmer app secrets create INTERNAL_API_KEY
    ```
+5. Set `TELEGRAM_WEBHOOK_BASE_URL` to the public HTTPS base URL of the backend
+   app, without a path, query, or fragment. On startup, the API registers the
+   main bot at `<base-url>/telegram/game`. The route validates Telegram's
+   secret-token header; if `TELEGRAM_WEBHOOK_SECRET` is not set, a stable
+   per-bot value is derived from the bot token automatically. Do not run
+   long-polling for this bot token while its webhook is active.
+
    Managed Postgres credentials are injected automatically as `DB_HOST`,
    `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD` and converted by
    `wasmer_env.py`.
@@ -85,8 +90,9 @@ different `*.wasmer.app` domain.
 
 ## Known limitations
 
-- Telegram bots need a persistent host. Wasmer Edge's persistent workloads are
-  still listed as in-development in the official docs.
+- Wasmer Edge's persistent workloads are still listed as in-development in the
+  official docs. The main game bot uses a webhook; the API-only entrypoint does
+  not start polling workers for the other bots.
 - Socket.IO room state is per-instance. Pin the app to one region and expect
   reconnect behaviour when instances are replaced.
 - `pytesseract` / `gTTS` are only used by scripts under `tools/` and are not

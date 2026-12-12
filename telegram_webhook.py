@@ -1,54 +1,133 @@
 """Telegram webhook delivery for stateless Wasmer Edge instances.
 
-Instead of long-polling (which needs a permanent process and gives Telegram
-409 conflicts when more than one instance runs), Telegram POSTs each update to
-``POST /telegram/{bot_name}``. The corresponding python-telegram-bot
-Application processes that single update and can reply through the Bot API.
+Telegram sends updates to ``POST /telegram/{bot_name}``. The Wasmer API
+registers the main game bot's webhook at startup when
+``TELEGRAM_WEBHOOK_BASE_URL`` is configured. Long polling is not used here.
 """
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import os
-from typing import Callable, Dict
+import re
+from typing import Callable, Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from telegram import Update
+from telegram import Bot, Update
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter()
 
-_BOT_SPECS = {
+_BOT_SPECS: Dict[str, Tuple[str, str]] = {
     "game": ("BOT_TOKEN", "bot"),
     "admin": ("ADMIN_BOT_TOKEN", "admin_bot"),
     "support": ("SUPPORT_BOT_TOKEN", "support_bot"),
     "admin_support": ("ADMIN_SUPPORT_BOT_TOKEN", "admin_support_bot"),
     "admin_talk": ("ADMIN_TALK_BOT_TOKEN", "admin_talk_bot"),
 }
-
+_SECRET_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 _builders: Dict[str, Callable] = {}
 _applications: Dict[str, object] = {}
 _init_lock = asyncio.Lock()
 
 
-def _configured(name: str) -> bool:
-    value = os.getenv(name, "").strip()
-    return bool(value) and not value.lower().startswith(("your_", "placeholder", "replace_"))
+def _configured_token(env_name: str) -> Optional[str]:
+    """Return a real configured token, not a Blueprint placeholder."""
+    value = os.getenv(env_name, "").strip()
+    if not value or value.lower().startswith(("your_", "placeholder", "replace_")):
+        return None
+    return value
+
+
+def _webhook_secret(bot_name: str, token: str) -> str:
+    """Return Telegram's per-bot secret header value without logging it."""
+    configured = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if configured:
+        if not _SECRET_TOKEN_RE.fullmatch(configured):
+            raise ValueError("TELEGRAM_WEBHOOK_SECRET has invalid characters or length")
+        return configured
+
+    # A stable secret derived from the bot token avoids requiring another
+    # Wasmer secret while keeping the webhook header authenticated by default.
+    message = f"kelembingo-telegram-webhook:{bot_name}".encode("utf-8")
+    return hmac.new(token.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
 def _register_builders() -> None:
     if _builders:
         return
     for bot_name, (env_name, module_name) in _BOT_SPECS.items():
-        if not _configured(env_name):
+        if not _configured_token(env_name):
             continue
         try:
             module = __import__(module_name)
             _builders[bot_name] = module.create_application
             logger.info("Registered Telegram webhook bot: %s", bot_name)
-        except Exception as exc:  # pragma: no cover - defensive for optional bots
-            logger.warning("Could not register webhook bot %s: %s", bot_name, exc)
+        except Exception as exc:  # pragma: no cover - optional bots may be incomplete
+            logger.warning("Could not register webhook bot %s (%s)", bot_name, type(exc).__name__)
+
+
+async def register_main_bot_webhook() -> bool:
+    """Register the game bot webhook when the Wasmer public URL is configured."""
+    token = _configured_token("BOT_TOKEN")
+    if not token:
+        logger.info("Main Telegram webhook registration skipped: BOT_TOKEN is not configured.")
+        return False
+
+    base_url = os.getenv("TELEGRAM_WEBHOOK_BASE_URL", "").strip().rstrip("/")
+    parsed = urlsplit(base_url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        logger.warning(
+            "Main Telegram webhook registration skipped: TELEGRAM_WEBHOOK_BASE_URL must be an HTTPS base URL."
+        )
+        return False
+
+    try:
+        secret_token = _webhook_secret("game", token)
+    except ValueError as exc:
+        logger.error("Main Telegram webhook registration skipped (%s).", type(exc).__name__)
+        return False
+
+    bot = Bot(token=token)
+    initialized = False
+    try:
+        await bot.initialize()
+        initialized = True
+        await bot.set_webhook(
+            url=f"{base_url}/telegram/game",
+            secret_token=secret_token,
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=False,
+        )
+        logger.info("Registered Telegram webhook for the main game bot at /telegram/game.")
+        return True
+    except Exception as exc:
+        # Avoid logging exception text: Bot API errors can include the tokenized API URL.
+        logger.error("Could not register the main Telegram webhook (%s).", type(exc).__name__)
+        return False
+    finally:
+        if initialized:
+            try:
+                await bot.shutdown()
+            except Exception as exc:  # pragma: no cover - defensive cleanup
+                logger.warning("Telegram webhook registration cleanup failed (%s).", type(exc).__name__)
+
+
+def install_telegram_webhook(fastapi_app) -> None:
+    """Mount the update endpoint and register the main webhook on app startup."""
+    if getattr(fastapi_app, "_kelembingo_webhook_installed", False):
+        return
+    fastapi_app.include_router(router)
+    fastapi_app.add_event_handler("startup", register_main_bot_webhook)
+    fastapi_app._kelembingo_webhook_installed = True
 
 
 async def _get_application(bot_name: str):
@@ -70,12 +149,22 @@ async def _get_application(bot_name: str):
 
 @router.post("/telegram/{bot_name}")
 async def telegram_webhook(bot_name: str, request: Request):
-    """Receive a Telegram update and hand it to the matching bot Application."""
-    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
-    if secret:
-        provided = request.headers.get("x-telegram-bot-api-secret-token", "")
-        if not hmac.compare_digest(provided, secret):
-            raise HTTPException(status_code=403, detail="invalid secret token")
+    """Authenticate, receive, and process one Telegram update."""
+    spec = _BOT_SPECS.get(bot_name)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="unknown bot")
+    token = _configured_token(spec[0])
+    if not token:
+        raise HTTPException(status_code=404, detail="unknown bot")
+
+    try:
+        expected_secret = _webhook_secret(bot_name, token)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="webhook secret is misconfigured") from exc
+
+    provided_secret = request.headers.get("x-telegram-bot-api-secret-token", "")
+    if not hmac.compare_digest(provided_secret.encode("utf-8"), expected_secret.encode("ascii")):
+        raise HTTPException(status_code=403, detail="invalid secret token")
 
     try:
         data = await request.json()
@@ -84,8 +173,6 @@ async def telegram_webhook(bot_name: str, request: Request):
 
     app = await _get_application(bot_name)
     update = Update.de_json(data, app.bot)
-    if update is None:
-        return {"ok": True}
-
-    await app.process_update(update)
+    if update is not None:
+        await app.process_update(update)
     return {"ok": True}

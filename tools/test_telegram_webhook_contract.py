@@ -1,0 +1,23 @@
+"""Regression checks for Telegram webhook delivery on Wasmer Edge."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+webhook_source = (ROOT / "telegram_webhook.py").read_text()
+main_source = (ROOT / "main.py").read_text()
+gateway_source = (ROOT / "run_gateway.py").read_text()
+wasmer_requirements = (ROOT / "requirements-wasmer.txt").read_text()
+
+assert '"/telegram/{bot_name}"' in webhook_source
+assert 'os.getenv("TELEGRAM_WEBHOOK_BASE_URL"' in webhook_source
+assert 'await bot.set_webhook(' in webhook_source
+assert 'url=f"{base_url}/telegram/game"' in webhook_source
+assert 'secret_token=secret_token' in webhook_source
+assert 'drop_pending_updates=False' in webhook_source
+assert 'hmac.compare_digest(' in webhook_source
+assert 'x-telegram-bot-api-secret-token' in webhook_source
+assert "install_telegram_webhook(fastapi_app)" in main_source
+assert "install_telegram_webhook(fastapi_app)" in gateway_source
+assert "python-telegram-bot" in wasmer_requirements
+
+print("Wasmer Telegram webhook contract check: PASS")
