@@ -38,10 +38,10 @@ export default function AdminLogin() {
     >
       <div className="relative w-full max-w-md rounded-[2rem] border border-white/[0.07] bg-[#1A1A2E]/85 p-8 shadow-[0_25px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl">
         <div className="flex justify-center">
-          <img src="/images/aki-bingo-mark.svg" alt="AKi Bingo mark" className="h-20 w-20 drop-shadow-[0_8px_28px_rgba(249,115,22,0.35)]" />
+          <img src="/images/aki-bingo-mark.svg" alt="Aki Bingo mark" className="h-20 w-20 drop-shadow-[0_8px_28px_rgba(249,115,22,0.35)]" />
         </div>
         <div className="mt-5 text-center">
-          <h1 className="text-2xl font-black tracking-tight">AKi Bingo</h1>
+          <h1 className="text-2xl font-black tracking-tight">Aki Bingo</h1>
           <p className="mt-1.5 text-sm font-medium text-slate-400">Admin Dashboard</p>
         </div>
         <form onSubmit={submit} className="mt-8 space-y-5">
@@ -57,7 +57,7 @@ export default function AdminLogin() {
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
-        <p className="mt-8 text-center text-xs font-semibold text-slate-600">@selabingo_bot</p>
+        <p className="mt-8 text-center text-xs font-semibold text-slate-600">@akibingo_bot</p>
       </div>
     </main>
   );

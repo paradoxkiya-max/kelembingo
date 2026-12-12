@@ -1,4 +1,4 @@
-# Implementation Plan — AKi Bingo Security & Reliability Fixes
+# Implementation Plan — Aki Bingo Security & Reliability Fixes
 
 > Generated from a full 5-agent audit + manual verification of the bot, gateway,
 > DB layer, game engine, frontend, and deployment configs.

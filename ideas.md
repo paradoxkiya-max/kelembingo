@@ -1,4 +1,4 @@
-# AKi Bingo UI parity direction
+# Aki Bingo UI parity direction
 
 ## Ground-truth reference
 
@@ -30,7 +30,7 @@ Keep Inter and the legacy scale: compact uppercase micro-labels, 10–12px metad
 
 ## Brand essence
 
-AKi Bingo is a Telegram-native Ethiopian bingo game for fast, transparent ETB rounds, differentiated by live multiplayer play, visible Derash math, and a compact arcade board. Personality: **direct, energetic, trustworthy**.
+Aki Bingo is a Telegram-native Ethiopian bingo game for fast, transparent ETB rounds, differentiated by live multiplayer play, visible Derash math, and a compact arcade board. Personality: **direct, energetic, trustworthy**.
 
 ## Brand voice
 
@@ -38,4 +38,4 @@ Headlines and labels stay short and operational. CTAs say what will happen: “P
 
 ## Signature brand color
 
-AKi Bingo orange `#FF8C00` is reserved for primary action, cartela headers, and selected game emphasis.
+Aki Bingo orange `#FF8C00` is reserved for primary action, cartela headers, and selected game emphasis.

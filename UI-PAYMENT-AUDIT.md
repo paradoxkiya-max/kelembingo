@@ -1,4 +1,4 @@
-# AKi Bingo UI and Payment-Flow Audit
+# Aki Bingo UI and Payment-Flow Audit
 
 ## Scope and conclusion
 

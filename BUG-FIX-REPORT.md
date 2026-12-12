@@ -1,4 +1,4 @@
-# Bug Fix Report — AKi Bingo
+# Bug Fix Report — Aki Bingo
 
 ## Date: 2026-07-18
 ## Scope: Page loading failures, game entry errors, timer logic, history page, admin delete

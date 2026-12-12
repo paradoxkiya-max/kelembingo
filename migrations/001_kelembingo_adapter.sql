@@ -1,4 +1,4 @@
--- AKi Bingo adapter schema.
+-- Aki Bingo adapter schema.
 -- The application continues to use firestore_db.py; this migration only
 -- provides its existing SQLAlchemy tables in PostgreSQL.
 
