@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="background" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB020"/>
+      <stop offset="1" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="letter" x1="128" y1="62" x2="128" y2="190" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF8E8"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <circle cx="128" cy="128" r="118" fill="#171A29" stroke="url(#background)" stroke-width="8"/>
+  <circle cx="128" cy="128" r="101" stroke="#FFFFFF" stroke-opacity=".12" stroke-width="2"/>
+  <text x="128" y="146" fill="url(#letter)" font-family="Inter, Arial, sans-serif" font-size="68" font-weight="900" letter-spacing="-5" text-anchor="middle">AKi</text>
+  <text x="128" y="178" fill="#FFB45C" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="800" letter-spacing="4" text-anchor="middle">BINGO</text>
+</svg>

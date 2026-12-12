@@ -1,4 +1,4 @@
-# Sela Bingo
+# AKi Bingo
 
 Real-time multiplayer Telegram Bingo platform. Players open a Telegram Mini App
 to join rounds, pick cartelas, and watch numbers called live. Admins manage

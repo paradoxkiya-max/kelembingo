@@ -1,5 +1,5 @@
 """
-Sela User Support Bot — @sela_supportbot
+AKi User Support Bot — @sela_supportbot
 
 Users message this bot to reach support. Each user may send at most
 DAILY_QUESTION_LIMIT (3) support messages per day. Every accepted message is
@@ -36,7 +36,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup([
 ADMIN_CONTACT_AM = f"የበለጠ ማውራት ከፈለጉ አስተዳዳሪውን ያነጋግሩ: @{ADMIN_PUBLIC_USERNAME}"
 
 WELCOME = (
-    "👋 *Sela Support*\n\n"
+    "👋 *AKi Support*\n\n"
     "Send us your question or problem and our team will reply here.\n\n"
     f"ℹ️ You can send up to *{sc.DAILY_QUESTION_LIMIT} messages per day*.\n\n"
     f"{ADMIN_CONTACT_AM}"

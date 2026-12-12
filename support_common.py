@@ -1,5 +1,5 @@
 """
-Shared helpers for the Sela support bots.
+Shared helpers for the AKi support bots.
 
 Two bots use this module:
   • support_bot.py        — user-facing support bot (@sela_supportbot)

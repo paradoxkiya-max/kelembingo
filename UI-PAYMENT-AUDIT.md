@@ -1,4 +1,4 @@
-# SelaBingo UI and Payment-Flow Audit
+# AKi Bingo UI and Payment-Flow Audit
 
 ## Scope and conclusion
 
