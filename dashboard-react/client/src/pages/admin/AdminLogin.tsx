@@ -57,7 +57,7 @@ export default function AdminLogin() {
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
-        <p className="mt-8 text-center text-xs font-semibold text-slate-600">@akibingo_bot</p>
+        <p className="mt-8 text-center text-xs font-semibold text-slate-600">@Akibingoo_bot</p>
       </div>
     </main>
   );

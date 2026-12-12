@@ -104,9 +104,9 @@ kelembingo/
 ├── run_bots.py            # Production entry point (launches everything)
 ├── bot.py                 # Main game bot (registration, wallet, invites, webapp link)
 ├── admin_bot.py           # Admin game bot (approve deposits/withdrawals)
-├── support_bot.py         # User support bot (@aki_supportbot)
-├── admin_support_bot.py   # Admin support bot (@aki_admin_supportbot)
-├── support_common.py      # Shared support helpers + hard-coded support tokens
+├── support_bot.py         # User support bot (@Akisupports_bot)
+├── admin_support_bot.py   # Admin support bot (ADMIN_SUPPORT_BOT_TOKEN)
+├── support_common.py      # Shared support helpers + environment token loading
 ├── backup_common.py       # JSON backup/restore via @kelembackupbot
 ├── config.py              # Env vars + Firebase mocking + db init
 ├── firestore_db.py        # SQLAlchemy-backed Firestore emulator + export/import
@@ -159,11 +159,12 @@ This means every database read/write flows through the FastAPI backend into SQL.
 
 | Bot | Username | Token source | Purpose |
 |-----|----------|--------------|---------|
-| Game        | *(your bot)*            | `BOT_TOKEN` (env)        | Registration, wallet, invites, opens the Mini App |
-| Admin        | *(your bot)*            | `ADMIN_BOT_TOKEN` (env)  | Approve/reject deposits & withdrawals |
-| Support      | `@aki_supportbot`      | hard-coded (`support_common.py`) | Users send support messages (3/day), forwarded to admin |
-| Admin support| `@aki_admin_supportbot` | hard-coded (`support_common.py`) | Admin replies to players without exposing their account |
-| Backup       | `@kelembackupbot`       | hard-coded (`backup_common.py`)  | Stores JSON DB snapshots (see [Backup](#data-backup--restore)) |
+| Game        | `@Akibingoo_bot`        | `BOT_TOKEN` (env secret) | Registration, wallet, invites, opens the Mini App |
+| Admin       | `@Akiadmins_bot`        | `ADMIN_BOT_TOKEN` (env secret) | Approve/reject deposits & withdrawals |
+| Support     | `@Akisupports_bot`      | `SUPPORT_BOT_TOKEN` (env secret) | Users send support messages (3/day), forwarded to admin |
+| Admin support | Separate account (username not specified) | `ADMIN_SUPPORT_BOT_TOKEN` (env secret) | Admin replies to players without exposing their account |
+| Admin talk | `@Akiadmintalk_bot` | `ADMIN_TALK_BOT_TOKEN` (env secret) | Admin broadcasts messages to users |
+| Backup       | `@kelembackupbot`       | `BACKUP_BOT_TOKEN` (env secret) | Stores JSON DB snapshots (see [Backup](#data-backup--restore)) |
 
 The admin's Telegram user id (`ADMIN_CHAT_ID`) is used to authorize the admin
 support bot and to route support replies and backups. It is **never exposed to
@@ -206,15 +207,19 @@ pip install -r requirements.txt
 Create a `.env` file in the project root (see [Environment Variables](#environment-variables)):
 
 ```env
-BOT_TOKEN=123456:your-game-bot-token
-ADMIN_BOT_TOKEN=123456:your-admin-bot-token
+BOT_TOKEN=your-main-bot-token
+ADMIN_BOT_TOKEN=your-admin-bot-token
+SUPPORT_BOT_TOKEN=your-support-bot-token
+ADMIN_SUPPORT_BOT_TOKEN=your-admin-support-bot-token
+ADMIN_TALK_BOT_TOKEN=your-admin-talk-bot-token
+BACKUP_BOT_TOKEN=your-backup-bot-token
 ADMIN_CHAT_ID=123456789
 WEBAPP_URL=https://your-app.onrender.com
 # DATABASE_URL=postgresql://user:pass@host/db   # optional; defaults to local SQLite
 ```
 
-> The support and backup bot tokens are hard-coded in `support_common.py` and
-> `backup_common.py`. Replace them there if you use your own bots.
+> Store all Telegram bot tokens as environment variables or deployment secrets.
+> Never put real token values in source files or commit them.
 
 ---
 
@@ -224,12 +229,16 @@ WEBAPP_URL=https://your-app.onrender.com
 |----------|:--------:|---------|-------------|
 | `BOT_TOKEN` | ✅ | — | Game bot token |
 | `ADMIN_BOT_TOKEN` | ✅ | — | Admin bot token (must differ from `BOT_TOKEN`) |
+| `SUPPORT_BOT_TOKEN` | ➖ | — | User-facing support bot token |
+| `ADMIN_SUPPORT_BOT_TOKEN` | ➖ | — | Separate admin-support reply bot token |
+| `ADMIN_TALK_BOT_TOKEN` | ➖ | — | Admin broadcast bot token |
+| `BACKUP_BOT_TOKEN` | ➖ | — | Backup/restore bot token |
 | `ADMIN_CHAT_ID` | ✅ | — | Admin's Telegram user id (auth + support routing + backups) |
 | `DATABASE_URL` | ➖ | `sqlite:///kelembingo.db` | SQLAlchemy URL; use Postgres in production |
 | `WEBAPP_URL` | ➖ | `https://kelembingo.vercel.app/game` | Public URL of the Mini App |
 | `BACKEND_URL` | ➖ | — | Backend API URL (auto-detected by `env.js`) |
 | `RENDER_API_ONLY` | ➖ | — | Set `true` on Render to skip static file serving (saves RAM) |
-| `SUPPORT_USERNAME` | ➖ | `aki_supportbot` | Support handle shown in the game bot |
+| `SUPPORT_USERNAME` | ➖ | `Akisupports_bot` | Support handle shown in the game bot |
 | `TELEBIRR_NUMBER` | ➖ | `+251911000000` | Deposit destination number |
 | `DEFAULT_STAKE_10` / `DEFAULT_STAKE_20` | ➖ | `10` / `20` | Stake presets |
 | `GAME_TIMER_SECONDS` | ➖ | `35` | Selection window |

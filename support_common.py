@@ -2,8 +2,8 @@
 Shared helpers for the Aki support bots.
 
 Two bots use this module:
-  • support_bot.py        — user-facing support bot (@aki_supportbot)
-  • admin_support_bot.py  — admin-facing support bot (@aki_admin_supportbot)
+  • support_bot.py        — user-facing support bot (@Akisupports_bot)
+  • admin_support_bot.py  — admin-facing support bot (token configured via ADMIN_SUPPORT_BOT_TOKEN)
 
 State is persisted through the existing Firestore SQL emulator (config.db) so the
 two bot processes (and the rest of the platform) share the same store.

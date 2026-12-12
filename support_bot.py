@@ -1,5 +1,5 @@
 """
-Aki User Support Bot — @aki_supportbot
+Aki User Support Bot — @Akisupports_bot
 
 Users message this bot to reach support. Each user may send at most
 DAILY_QUESTION_LIMIT (3) support messages per day. Every accepted message is
@@ -26,7 +26,7 @@ from config import db  # noqa: F401
 import support_common as sc
 
 # Public admin username shown to users who want to reach the admin directly.
-ADMIN_PUBLIC_USERNAME = "AkiBingo"
+ADMIN_PUBLIC_USERNAME = "Akiadmins_bot"
 
 ADMIN_KEYBOARD = InlineKeyboardMarkup([
     [InlineKeyboardButton("👤 አስተዳዳሪውን ያነጋግሩ", url=f"https://t.me/{ADMIN_PUBLIC_USERNAME}")],

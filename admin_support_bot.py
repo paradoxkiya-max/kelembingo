@@ -1,5 +1,5 @@
 """
-Aki Admin Support Bot — @aki_admin_supportbot
+Aki Admin Support Bot — token configured via ADMIN_SUPPORT_BOT_TOKEN
 
 Only the admin (ADMIN_CHAT_ID) may use this bot. It receives notifications of
 new user support messages and lets the admin reply to any player. Replies are
