@@ -18,6 +18,7 @@ assert 'hmac.compare_digest(' in webhook_source
 assert 'x-telegram-bot-api-secret-token' in webhook_source
 assert 'fastapi_app.on_event("startup")(register_main_bot_webhook)' in webhook_source
 assert 'fastapi_app.add_event_handler' not in webhook_source
+assert 'logging.getLogger("httpx").setLevel(logging.WARNING)' in webhook_source
 assert "install_telegram_webhook(fastapi_app)" in main_source
 assert "install_telegram_webhook(fastapi_app)" in gateway_source
 assert "python-telegram-bot" in wasmer_requirements

@@ -18,6 +18,8 @@ from fastapi import APIRouter, HTTPException, Request
 from telegram import Bot, Update
 
 logger = logging.getLogger(__name__)
+# Telegram embeds bot tokens in API request URLs; httpx logs those URLs at INFO.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 router = APIRouter()
 
 _BOT_SPECS: Dict[str, Tuple[str, str]] = {
