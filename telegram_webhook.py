@@ -71,12 +71,61 @@ def _register_builders() -> None:
             logger.warning("Could not register webhook bot %s (%s)", bot_name, type(exc).__name__)
 
 
-async def register_main_bot_webhook() -> bool:
-    """Register the game bot webhook when the Wasmer public URL is configured."""
-    token = _configured_token("BOT_TOKEN")
-    if not token:
-        logger.info("Main Telegram webhook registration skipped: BOT_TOKEN is not configured.")
+async def _register_bot_webhook(bot_name: str, token: str, base_url: str) -> bool:
+    """Register one configured bot without exposing its token in logs."""
+    try:
+        secret_token = _webhook_secret(bot_name, token)
+    except ValueError as exc:
+        logger.error("Telegram webhook registration skipped for bot=%s (%s).", bot_name, type(exc).__name__)
         return False
+
+    bot = Bot(token=token)
+    initialized = False
+    try:
+        await bot.initialize()
+        initialized = True
+        await bot.set_webhook(
+            url=f"{base_url}/telegram/{bot_name}",
+            secret_token=secret_token,
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=False,
+        )
+        logger.info("Registered Telegram webhook bot=%s at /telegram/%s.", bot_name, bot_name)
+        return True
+    except Exception as exc:
+        # Avoid logging exception text: Bot API errors can include the tokenized API URL.
+        logger.error("Could not register Telegram webhook for bot=%s (%s).", bot_name, type(exc).__name__)
+        return False
+    finally:
+        if initialized:
+            try:
+                await bot.shutdown()
+            except Exception as exc:  # pragma: no cover - defensive cleanup
+                logger.warning("Telegram webhook cleanup failed for bot=%s (%s).", bot_name, type(exc).__name__)
+
+
+async def register_configured_bot_webhooks() -> int:
+    """Register webhooks for all distinct bot tokens configured on Wasmer."""
+    configured = []
+    seen_tokens: Dict[str, str] = {}
+    for bot_name, (env_name, _) in _BOT_SPECS.items():
+        token = _configured_token(env_name)
+        if not token:
+            continue
+        previous_bot = seen_tokens.get(token)
+        if previous_bot:
+            logger.error(
+                "Skipping Telegram webhook bot=%s: configured token duplicates bot=%s.",
+                bot_name,
+                previous_bot,
+            )
+            continue
+        seen_tokens[token] = bot_name
+        configured.append((bot_name, token))
+
+    if not configured:
+        logger.info("Telegram webhook registration skipped: no bot tokens are configured.")
+        return 0
 
     base_url = os.getenv("TELEGRAM_WEBHOOK_BASE_URL", "").strip().rstrip("/")
     parsed = urlsplit(base_url)
@@ -87,48 +136,23 @@ async def register_main_bot_webhook() -> bool:
         or parsed.query
         or parsed.fragment
     ):
-        logger.warning(
-            "Main Telegram webhook registration skipped: TELEGRAM_WEBHOOK_BASE_URL must be an HTTPS base URL."
-        )
-        return False
+        logger.warning("Telegram webhook registration skipped: TELEGRAM_WEBHOOK_BASE_URL must be an HTTPS base URL.")
+        return 0
 
-    try:
-        secret_token = _webhook_secret("game", token)
-    except ValueError as exc:
-        logger.error("Main Telegram webhook registration skipped (%s).", type(exc).__name__)
-        return False
-
-    bot = Bot(token=token)
-    initialized = False
-    try:
-        await bot.initialize()
-        initialized = True
-        await bot.set_webhook(
-            url=f"{base_url}/telegram/game",
-            secret_token=secret_token,
-            allowed_updates=Update.ALL_TYPES,
-            drop_pending_updates=False,
-        )
-        logger.info("Registered Telegram webhook for the main game bot at /telegram/game.")
-        return True
-    except Exception as exc:
-        # Avoid logging exception text: Bot API errors can include the tokenized API URL.
-        logger.error("Could not register the main Telegram webhook (%s).", type(exc).__name__)
-        return False
-    finally:
-        if initialized:
-            try:
-                await bot.shutdown()
-            except Exception as exc:  # pragma: no cover - defensive cleanup
-                logger.warning("Telegram webhook registration cleanup failed (%s).", type(exc).__name__)
+    registered = 0
+    for bot_name, token in configured:
+        if await _register_bot_webhook(bot_name, token, base_url):
+            registered += 1
+    logger.info("Telegram webhook startup complete: %d/%d configured bot(s) registered.", registered, len(configured))
+    return registered
 
 
 def install_telegram_webhook(fastapi_app) -> None:
-    """Mount the update endpoint and register the main webhook on app startup."""
+    """Mount update endpoints and register configured bot webhooks on startup."""
     if getattr(fastapi_app, "_kelembingo_webhook_installed", False):
         return
     fastapi_app.include_router(router)
-    fastapi_app.on_event("startup")(register_main_bot_webhook)
+    fastapi_app.on_event("startup")(register_configured_bot_webhooks)
     fastapi_app._kelembingo_webhook_installed = True
 
 
