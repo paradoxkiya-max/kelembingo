@@ -1,7 +1,8 @@
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 export const BINGO_CALL_INTERVAL_MS = 5_000;
-export const LETTER_NUMBER_GAP_MS = 180;
+export const LETTER_NUMBER_GAP_MS = 550;
+export const BETWEEN_CALLS_GAP_MS = 250;
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -47,6 +48,8 @@ export class BingoVoicePlayer {
         await this.wait(LETTER_NUMBER_GAP_MS, generation);
         if (generation !== this.generation) return;
         await this.playClip(numberPath, generation);
+        if (generation !== this.generation) return;
+        await this.wait(BETWEEN_CALLS_GAP_MS, generation);
       })
       .catch(() => undefined);
     return this.queue;

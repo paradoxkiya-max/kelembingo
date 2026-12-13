@@ -15,6 +15,8 @@ assert 'import { BingoVoicePlayer } from "@/lib/bingoVoice";' in game
 assert "voicePlayer.current?.enqueueNumber(number)" in game
 assert "voicePlayer.current?.stop()" in game
 assert "BINGO_CALL_INTERVAL_MS = 5_000" in voice
+assert "LETTER_NUMBER_GAP_MS = 550" in voice
+assert "BETWEEN_CALLS_GAP_MS = 250" in voice
 assert 'return `/audio/bingo-caller/letters/${letter}.mp3`;' in voice
 assert 'return `/audio/bingo-caller/numbers/${String(number).padStart(3, "0")}.mp3`;' in voice
 assert "playNumberAudio" not in game

@@ -4,6 +4,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "dashboard-react/client/public/audio/bingo-caller"
 LETTERS = "BINGO"
+LETTER_NUMBER_GAP_SECONDS = 0.55
+BETWEEN_CALLS_GAP_SECONDS = 0.25
 
 
 def duration(path: Path) -> float:
@@ -43,7 +45,10 @@ for label, clip_duration in [*letter_durations.items(), *number_durations.items(
     assert 0 < clip_duration < 3, f"Unexpected duration for {label}: {clip_duration:.3f}s"
 
 longest_call = max(
-    letter_durations[LETTERS[(number - 1) // 15]] + number_durations[number] + 0.180
+    letter_durations[LETTERS[(number - 1) // 15]]
+    + number_durations[number]
+    + LETTER_NUMBER_GAP_SECONDS
+    + BETWEEN_CALLS_GAP_SECONDS
     for number in range(1, 76)
 )
 assert longest_call < 5, f"Longest caller sequence is {longest_call:.3f}s"

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BETWEEN_CALLS_GAP_MS,
   BINGO_CALL_INTERVAL_MS,
   BINGO_LETTERS,
   BingoVoicePlayer,
@@ -59,7 +60,8 @@ describe("bingo caller voice", () => {
   it("maps all 75 numbers to their standard 15-number B/I/N/G/O columns", () => {
     expect(BINGO_LETTERS).toEqual(["B", "I", "N", "G", "O"]);
     expect(BINGO_CALL_INTERVAL_MS).toBe(5_000);
-    expect(LETTER_NUMBER_GAP_MS).toBe(180);
+    expect(LETTER_NUMBER_GAP_MS).toBe(550);
+    expect(BETWEEN_CALLS_GAP_MS).toBe(250);
     for (let number = 1; number <= 75; number += 1) {
       expect(getBingoLetter(number)).toBe(BINGO_LETTERS[Math.floor((number - 1) / 15)]);
       expect(bingoNumberAudioPath(number)).toBe(
