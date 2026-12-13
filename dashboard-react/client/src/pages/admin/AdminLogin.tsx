@@ -38,7 +38,7 @@ export default function AdminLogin() {
     >
       <div className="relative w-full max-w-md rounded-[2rem] border border-white/[0.07] bg-[#1A1A2E]/85 p-8 shadow-[0_25px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl">
         <div className="flex justify-center">
-          <img src="/images/aki-bingo-mark.svg" alt="Aki Bingo mark" className="h-20 w-20 drop-shadow-[0_8px_28px_rgba(249,115,22,0.35)]" />
+          <img src="/images/aki-bingo.jpg" alt="Aki Bingo" className="h-20 w-20 rounded-2xl object-cover drop-shadow-[0_8px_28px_rgba(249,115,22,0.35)]" />
         </div>
         <div className="mt-5 text-center">
           <h1 className="text-2xl font-black tracking-tight">Aki Bingo</h1>
