@@ -21,6 +21,21 @@ class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
+  componentDidCatch(error: Error) {
+    const message = `${error.name}: ${error.message}\n${error.stack || ""}`;
+    const isStaleChunk = /dynamically imported module|chunk|imported module|Failed to fetch/i.test(message);
+    if (!isStaleChunk) return;
+    try {
+      if (window.sessionStorage.getItem("aki-bingo:chunk-recovery") === "1") return;
+      window.sessionStorage.setItem("aki-bingo:chunk-recovery", "1");
+      const url = new URL(window.location.href);
+      url.searchParams.set("aki_release", Date.now().toString(36));
+      window.location.replace(url.toString());
+    } catch {
+      // Keep the manual reload screen when restricted WebView storage is unavailable.
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (

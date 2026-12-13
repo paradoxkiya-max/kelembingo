@@ -21,4 +21,8 @@ function startFreshClientSession() {
 }
 
 startFreshClientSession();
+if (window.location.search.includes("aki_release=")) {
+  window.sessionStorage.removeItem("aki-bingo:chunk-recovery");
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
+}
 createRoot(document.getElementById("root")!).render(<App />);
