@@ -126,7 +126,7 @@ def install_telegram_webhook(fastapi_app) -> None:
     if getattr(fastapi_app, "_kelembingo_webhook_installed", False):
         return
     fastapi_app.include_router(router)
-    fastapi_app.add_event_handler("startup", register_main_bot_webhook)
+    fastapi_app.on_event("startup")(register_main_bot_webhook)
     fastapi_app._kelembingo_webhook_installed = True
 
 
