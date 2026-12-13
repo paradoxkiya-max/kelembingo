@@ -11,6 +11,7 @@ env:
   GAME_ENGINE_ENABLED: "true"
   ROOM_PROTOCOL_ENABLED: "true"
   PORT: "80"
+  TELEGRAM_WEBHOOK_BASE_URL: "https://sela-70902.wasmer.app"
 
 capabilities:
   database:
