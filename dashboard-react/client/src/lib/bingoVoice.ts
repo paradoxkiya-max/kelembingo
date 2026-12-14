@@ -4,6 +4,9 @@ export const BINGO_CALL_INTERVAL_MS = 5_000;
 export const LETTER_NUMBER_GAP_MS = 550;
 export const BETWEEN_CALLS_GAP_MS = 250;
 
+const AUDIO_CLIP_TIMEOUT_MS = 4_000;
+const SPEECH_FALLBACK_TIMEOUT_MS = 4_000;
+
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
 export function getBingoLetter(number: number): BingoLetter {
@@ -43,7 +46,10 @@ export class BingoVoicePlayer {
     this.queue = this.queue
       .then(async () => {
         if (generation !== this.generation) return;
-        await this.playClip(bingoLetterAudioPath(letter), generation);
+        const letterPlayed = await this.playClip(bingoLetterAudioPath(letter), generation);
+        if (!letterPlayed && generation === this.generation) {
+          await this.speakLetterFallback(letter, generation);
+        }
         if (generation !== this.generation) return;
         await this.wait(LETTER_NUMBER_GAP_MS, generation);
         if (generation !== this.generation) return;
@@ -57,9 +63,10 @@ export class BingoVoicePlayer {
 
   stop(): void {
     this.generation += 1;
+    this.finishActive?.();
     this.activeAudio?.pause();
     if (this.activeAudio) this.activeAudio.currentTime = 0;
-    this.finishActive?.();
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     this.activeAudio = null;
     this.finishActive = null;
     this.queue = Promise.resolve();
@@ -76,8 +83,11 @@ export class BingoVoicePlayer {
     return audio;
   }
 
-  private playClip(path: string, generation: number): Promise<void> {
-    if (typeof Audio === "undefined" || generation !== this.generation) return Promise.resolve();
+  /** Returns false if the browser rejects, errors, or stalls on a clip. */
+  private playClip(path: string, generation: number): Promise<boolean> {
+    if (typeof Audio === "undefined" || typeof window === "undefined" || generation !== this.generation) {
+      return Promise.resolve(false);
+    }
     const audio = this.getAudio(path);
     audio.pause();
     audio.currentTime = 0;
@@ -85,19 +95,82 @@ export class BingoVoicePlayer {
 
     return new Promise((resolve) => {
       let finished = false;
+      let timeout: number | undefined;
+      const finish = (played: boolean) => {
+        if (finished) return;
+        finished = true;
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        audio.removeEventListener("ended", onEnded);
+        audio.removeEventListener("error", onError);
+        if (!played) {
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch {
+            // Some WebViews reject currentTime resets before metadata is ready.
+          }
+        }
+        if (this.finishActive === cancel) this.finishActive = null;
+        if (this.activeAudio === audio) this.activeAudio = null;
+        resolve(played);
+      };
+      const onEnded = () => finish(true);
+      const onError = () => finish(false);
+      const cancel = () => finish(false);
+      this.finishActive = cancel;
+      audio.addEventListener("ended", onEnded, { once: true });
+      audio.addEventListener("error", onError, { once: true });
+      timeout = window.setTimeout(() => finish(false), AUDIO_CLIP_TIMEOUT_MS);
+      try {
+        void audio.play().catch(() => finish(false));
+      } catch {
+        finish(false);
+      }
+    });
+  }
+
+  private speakLetterFallback(letter: BingoLetter, generation: number): Promise<void> {
+    if (
+      generation !== this.generation ||
+      typeof window === "undefined" ||
+      !window.speechSynthesis ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      console.warn(`[bingo-voice] Letter clip failed and speech fallback is unavailable for ${letter}.`);
+      return Promise.resolve();
+    }
+
+    const synthesis = window.speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(letter);
+    const englishVoice = synthesis.getVoices().find((voice) => /^en([_-]|$)/i.test(voice.lang));
+    if (englishVoice) {
+      utterance.voice = englishVoice;
+      utterance.lang = englishVoice.lang;
+    } else {
+      utterance.lang = "en-US";
+    }
+    utterance.rate = 1;
+    utterance.pitch = 1;
+
+    return new Promise((resolve) => {
+      let finished = false;
+      let timeout: number | undefined;
       const finish = () => {
         if (finished) return;
         finished = true;
-        audio.removeEventListener("ended", finish);
-        audio.removeEventListener("error", finish);
+        if (timeout !== undefined) window.clearTimeout(timeout);
         if (this.finishActive === finish) this.finishActive = null;
-        if (this.activeAudio === audio) this.activeAudio = null;
         resolve();
       };
       this.finishActive = finish;
-      audio.addEventListener("ended", finish, { once: true });
-      audio.addEventListener("error", finish, { once: true });
-      void audio.play().catch(finish);
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      timeout = window.setTimeout(finish, SPEECH_FALLBACK_TIMEOUT_MS);
+      try {
+        synthesis.speak(utterance);
+      } catch {
+        finish();
+      }
     });
   }
 

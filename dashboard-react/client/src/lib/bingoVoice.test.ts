@@ -12,7 +12,10 @@ import {
 
 let autoEnd = true;
 let played: string[] = [];
+let spoken: string[] = [];
 let pauseCount = 0;
+const failedAudioPaths = new Set<string>();
+const rejectedAudioPaths = new Set<string>();
 
 class FakeAudio {
   currentTime = 0;
@@ -32,24 +35,57 @@ class FakeAudio {
   }
   play() {
     played.push(this.src);
-    if (autoEnd) {
+    if (rejectedAudioPaths.has(this.src)) {
+      return Promise.reject(new Error("synthetic media playback rejection"));
+    }
+    const event = failedAudioPaths.has(this.src) ? "error" : "ended";
+    if (autoEnd || event === "error") {
       queueMicrotask(() => {
-        for (const listener of this.listeners.get("ended") || []) listener();
+        for (const listener of this.listeners.get(event) || []) listener();
       });
     }
     return Promise.resolve();
   }
 }
 
+class FakeUtterance {
+  lang = "";
+  voice: unknown = null;
+  rate = 1;
+  pitch = 1;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(readonly text: string) {}
+}
+
+const fakeSpeechSynthesis = {
+  getVoices: () => [{ lang: "en-US" }],
+  speak: (utterance: FakeUtterance) => {
+    spoken.push(utterance.text);
+    queueMicrotask(() => utterance.onend?.());
+  },
+  cancel: vi.fn(),
+};
+
 function installAudioMocks() {
   vi.stubGlobal("Audio", FakeAudio);
-  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+  vi.stubGlobal("window", {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    speechSynthesis: fakeSpeechSynthesis,
+  });
 }
 
 beforeEach(() => {
   autoEnd = true;
   played = [];
+  spoken = [];
   pauseCount = 0;
+  failedAudioPaths.clear();
+  rejectedAudioPaths.clear();
+  fakeSpeechSynthesis.cancel.mockClear();
 });
 
 afterEach(() => {
@@ -92,6 +128,26 @@ describe("bingo caller voice", () => {
       bingoLetterAudioPath("G"), bingoNumberAudioPath(46),
       bingoLetterAudioPath("O"), bingoNumberAudioPath(61),
     ]);
+    expect(spoken).toEqual([]);
+    player.stop();
+  });
+
+  it("speaks I/N/G/O when their letter clips error or reject playback, before each number", async () => {
+    installAudioMocks();
+    for (const letter of ["N", "G", "O"] as const) {
+      failedAudioPaths.add(bingoLetterAudioPath(letter));
+    }
+    rejectedAudioPaths.add(bingoLetterAudioPath("I"));
+    const player = new BingoVoicePlayer();
+    await Promise.all([16, 31, 46, 61].map((number) => player.enqueueNumber(number)));
+
+    expect(spoken).toEqual(["I", "N", "G", "O"]);
+    expect(played).toEqual([
+      bingoLetterAudioPath("I"), bingoNumberAudioPath(16),
+      bingoLetterAudioPath("N"), bingoNumberAudioPath(31),
+      bingoLetterAudioPath("G"), bingoNumberAudioPath(46),
+      bingoLetterAudioPath("O"), bingoNumberAudioPath(61),
+    ]);
     player.stop();
   });
 
@@ -107,5 +163,6 @@ describe("bingo caller voice", () => {
 
     expect(played).toEqual([bingoLetterAudioPath("B")]);
     expect(pauseCount).toBe(2);
+    expect(fakeSpeechSynthesis.cancel).toHaveBeenCalledOnce();
   });
 });
