@@ -6,7 +6,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ.pop("RENDER_API_ONLY", None)
+# wasmer_env.py enables the production guard whenever DATABASE_URL is present;
+# explicitly keep this isolated regression test in local/mock mode.
+os.environ["RENDER_API_ONLY"] = "false"
 
 with tempfile.TemporaryDirectory() as tmp:
     os.environ["DATABASE_URL"] = f"sqlite:///{Path(tmp) / 'selection-reservation.sqlite3'}"
