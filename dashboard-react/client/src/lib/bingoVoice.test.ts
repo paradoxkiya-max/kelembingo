@@ -13,7 +13,6 @@ import {
 
 let autoEnd = true;
 let played: string[] = [];
-let spoken: string[] = [];
 let pauseCount = 0;
 const failedAudioPaths = new Set<string>();
 const rejectedAudioPaths = new Set<string>();
@@ -59,47 +58,24 @@ class FakeAudio {
   }
 }
 
-class FakeUtterance {
-  lang = "";
-  voice: unknown = null;
-  rate = 1;
-  pitch = 1;
-  onend: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-
-  constructor(readonly text: string) {}
-}
-
-const fakeSpeechSynthesis = {
-  getVoices: () => [{ lang: "en-US" }],
-  speak: (utterance: FakeUtterance) => {
-    spoken.push(utterance.text);
-    queueMicrotask(() => utterance.onend?.());
-  },
-  cancel: vi.fn(),
-};
 
 function installAudioMocks() {
   vi.stubGlobal("Audio", FakeAudio);
-  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
   vi.stubGlobal("window", {
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    speechSynthesis: fakeSpeechSynthesis,
   });
 }
 
 beforeEach(() => {
   autoEnd = true;
   played = [];
-  spoken = [];
   pauseCount = 0;
   failedAudioPaths.clear();
   rejectedAudioPaths.clear();
   transientFailurePaths.clear();
   audioPlayAttempts.clear();
   audioInstances.clear();
-  fakeSpeechSynthesis.cancel.mockClear();
 });
 
 afterEach(() => {
@@ -142,7 +118,6 @@ describe("bingo caller voice", () => {
       bingoLetterAudioPath("G"), bingoNumberAudioPath(47),
       bingoLetterAudioPath("O"), bingoNumberAudioPath(62),
     ]);
-    expect(spoken).toEqual([]);
     player.stop();
   });
 
@@ -153,11 +128,10 @@ describe("bingo caller voice", () => {
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
     expect(played).toEqual(numbers.map((number) => bingoReferenceAudioPath(number)));
-    expect(spoken).toEqual([]);
     player.stop();
   });
 
-  it("falls back to the synthetic letter and number if a reference clip cannot play", async () => {
+  it("falls back to the prerecorded letter and number if a reference clip cannot play", async () => {
     installAudioMocks();
     const player = new BingoVoicePlayer();
     const referencePath = bingoReferenceAudioPath(1)!;
@@ -168,7 +142,7 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("speaks I/N/G/O when their letter clips error or reject playback, before each number", async () => {
+  it("continues with the prerecorded number when a letter clip fails", async () => {
     installAudioMocks();
     for (const letter of ["N", "G", "O"] as const) {
       failedAudioPaths.add(bingoLetterAudioPath(letter));
@@ -178,7 +152,6 @@ describe("bingo caller voice", () => {
     const calls = [75, 30, 67, 52, 19, 65, 45, 40];
     await Promise.all(calls.map((number) => player.enqueueNumber(number)));
 
-    expect(spoken).toEqual(["O", "I", "O", "G", "I", "O", "N", "N"]);
     expect(played).toEqual(calls.flatMap((number) => {
       const letterPath = bingoLetterAudioPath(getBingoLetter(number));
       return [letterPath, letterPath, bingoNumberAudioPath(number)];
@@ -186,7 +159,7 @@ describe("bingo caller voice", () => {
     player.stop();
   }, 15_000);
 
-  it("retries a transient letter playback failure with a fresh audio element before speaking fallback", async () => {
+  it("retries a transient letter playback failure with a fresh prerecorded audio element", async () => {
     installAudioMocks();
     transientFailurePaths.add(bingoLetterAudioPath("I"));
     const player = new BingoVoicePlayer();
@@ -196,7 +169,6 @@ describe("bingo caller voice", () => {
       bingoLetterAudioPath("I"), bingoLetterAudioPath("I"), bingoNumberAudioPath(17),
     ]);
     expect(audioInstances.get(bingoLetterAudioPath("I"))).toBe(2);
-    expect(spoken).toEqual([]);
     player.stop();
   });
 
@@ -213,6 +185,5 @@ describe("bingo caller voice", () => {
 
     expect(played).toEqual([bingoLetterAudioPath("B")]);
     expect(pauseCount).toBe(2);
-    expect(fakeSpeechSynthesis.cancel).toHaveBeenCalledOnce();
   });
 });
