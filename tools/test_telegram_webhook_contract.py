@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 webhook_source = (ROOT / "telegram_webhook.py").read_text()
+menu_source = (ROOT / "telegram_menu.py").read_text()
 main_source = (ROOT / "main.py").read_text()
 gateway_source = (ROOT / "run_gateway.py").read_text()
 wasmer_requirements = (ROOT / "requirements-wasmer.txt").read_text()
@@ -11,6 +12,10 @@ wasmer_requirements = (ROOT / "requirements-wasmer.txt").read_text()
 assert '"/telegram/{bot_name}"' in webhook_source
 assert 'os.getenv("TELEGRAM_WEBHOOK_BASE_URL"' in webhook_source
 assert 'await bot.set_webhook(' in webhook_source
+assert 'await configure_game_bot_menu(bot)' in webhook_source
+assert 'if bot_name == "game":' in webhook_source
+assert 'await bot.set_my_commands(list(GAME_BOT_COMMANDS))' in menu_source
+assert 'await bot.set_chat_menu_button(menu_button=MenuButtonCommands())' in menu_source
 assert 'url=f"{base_url}/telegram/{bot_name}"' in webhook_source
 assert 'secret_token=secret_token' in webhook_source
 assert 'drop_pending_updates=False' in webhook_source

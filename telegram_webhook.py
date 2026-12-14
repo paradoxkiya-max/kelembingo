@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from telegram import Bot, Update
+from telegram_menu import configure_game_bot_menu
 
 logger = logging.getLogger(__name__)
 # Telegram embeds bot tokens in API request URLs; httpx logs those URLs at INFO.
@@ -84,6 +85,8 @@ async def _register_bot_webhook(bot_name: str, token: str, base_url: str) -> boo
     try:
         await bot.initialize()
         initialized = True
+        if bot_name == "game":
+            await configure_game_bot_menu(bot)
         await bot.set_webhook(
             url=f"{base_url}/telegram/{bot_name}",
             secret_token=secret_token,

@@ -9,7 +9,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 
 from telegram import (
-    Update, BotCommand, MenuButtonCommands, KeyboardButton,
+    Update, KeyboardButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo,
 )
@@ -24,6 +24,7 @@ from config import (
     TELEBIRR_NUMBER,
 )
 from telegram import Bot
+from telegram_menu import configure_game_bot_menu
 from handlers.user_manager import UserManager
 from handlers.bot_content import get_bot_text, invalidate_cache, get_config_value, preload_bot_content
 from firestore_db import FieldFilter, Increment
@@ -1093,28 +1094,7 @@ async def handle_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ═══════════════════════════════════════════════════════════════════
 async def _configure_telegram_menu(application: Application):
     """Expose the bot's supported commands in Telegram's input-area menu."""
-    commands = [
-        BotCommand("start", "Start the bot and open the menu"),
-        BotCommand("play", "Play Bingo"),
-        BotCommand("register", "Register your account"),
-        BotCommand("balance", "Check your balance"),
-        BotCommand("deposit", "Deposit funds"),
-        BotCommand("withdraw", "Withdraw funds"),
-        BotCommand("transfer", "Transfer funds"),
-        BotCommand("invite", "Invite friends"),
-        BotCommand("bonus", "Convert bonus"),
-        BotCommand("leaderboard", "View the leaderboard"),
-        BotCommand("history", "View game history"),
-        BotCommand("stats", "View your game statistics"),
-        BotCommand("help", "Show instructions"),
-        BotCommand("support", "Contact support"),
-    ]
-    try:
-        await application.bot.set_my_commands(commands)
-        await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
-        logger.info("Telegram input menu configured with %d commands", len(commands))
-    except Exception:
-        logger.warning("Could not configure Telegram input menu", exc_info=True)
+    await configure_game_bot_menu(application.bot)
 
 
 def create_application():
