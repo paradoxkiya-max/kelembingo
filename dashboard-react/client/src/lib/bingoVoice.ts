@@ -26,6 +26,20 @@ export function bingoNumberAudioPath(number: number): string {
   return `/audio/bingo-caller/numbers/${String(number).padStart(3, "0")}.mp3`;
 }
 
+const REFERENCE_CALL_FILES: Partial<Record<number, string>> = {
+  1: "B1",
+  16: "I16",
+  31: "N31",
+  46: "G46",
+  61: "O61",
+};
+
+export function bingoReferenceAudioPath(number: number): string | null {
+  getBingoLetter(number);
+  const clip = REFERENCE_CALL_FILES[number];
+  return clip ? `/audio/bingo-caller/reference/${clip}.mp3` : null;
+}
+
 /** Plays one English column letter, a deliberate pause, then its Amharic number. */
 export class BingoVoicePlayer {
   private readonly audioCache = new Map<string, HTMLAudioElement>();
@@ -42,11 +56,20 @@ export class BingoVoicePlayer {
   enqueueNumber(number: number): Promise<void> {
     const letter = getBingoLetter(number);
     const numberPath = bingoNumberAudioPath(number);
+    const referencePath = bingoReferenceAudioPath(number);
     const generation = this.generation;
-    if (typeof Audio !== "undefined") this.getAudio(numberPath);
+    if (typeof Audio !== "undefined") this.getAudio(referencePath || numberPath);
     this.queue = this.queue
       .then(async () => {
         if (generation !== this.generation) return;
+        if (referencePath) {
+          const referencePlayed = await this.playClip(referencePath, generation);
+          if (generation !== this.generation) return;
+          if (referencePlayed) {
+            await this.wait(BETWEEN_CALLS_GAP_MS, generation);
+            return;
+          }
+        }
         const letterPlayed = await this.playLetterClip(bingoLetterAudioPath(letter), generation);
         if (!letterPlayed && generation === this.generation) {
           await this.speakLetterFallback(letter, generation);

@@ -7,6 +7,7 @@ import {
   LETTER_NUMBER_GAP_MS,
   bingoLetterAudioPath,
   bingoNumberAudioPath,
+  bingoReferenceAudioPath,
   getBingoLetter,
 } from "./bingoVoice";
 
@@ -132,16 +133,38 @@ describe("bingo caller voice", () => {
   it("plays each English letter before its number and preserves queued order", async () => {
     installAudioMocks();
     const player = new BingoVoicePlayer();
-    await Promise.all([1, 16, 31, 46, 61].map((number) => player.enqueueNumber(number)));
+    await Promise.all([2, 17, 32, 47, 62].map((number) => player.enqueueNumber(number)));
 
     expect(played).toEqual([
-      bingoLetterAudioPath("B"), bingoNumberAudioPath(1),
-      bingoLetterAudioPath("I"), bingoNumberAudioPath(16),
-      bingoLetterAudioPath("N"), bingoNumberAudioPath(31),
-      bingoLetterAudioPath("G"), bingoNumberAudioPath(46),
-      bingoLetterAudioPath("O"), bingoNumberAudioPath(61),
+      bingoLetterAudioPath("B"), bingoNumberAudioPath(2),
+      bingoLetterAudioPath("I"), bingoNumberAudioPath(17),
+      bingoLetterAudioPath("N"), bingoNumberAudioPath(32),
+      bingoLetterAudioPath("G"), bingoNumberAudioPath(47),
+      bingoLetterAudioPath("O"), bingoNumberAudioPath(62),
     ]);
     expect(spoken).toEqual([]);
+    player.stop();
+  });
+
+  it("plays the five supplied complete-call reference clips without duplicating their letter", async () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer();
+    const numbers = [1, 16, 31, 46, 61];
+    await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
+
+    expect(played).toEqual(numbers.map((number) => bingoReferenceAudioPath(number)));
+    expect(spoken).toEqual([]);
+    player.stop();
+  });
+
+  it("falls back to the synthetic letter and number if a reference clip cannot play", async () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer();
+    const referencePath = bingoReferenceAudioPath(1)!;
+    failedAudioPaths.add(referencePath);
+    await player.enqueueNumber(1);
+
+    expect(played).toEqual([referencePath, bingoLetterAudioPath("B"), bingoNumberAudioPath(1)]);
     player.stop();
   });
 
@@ -167,10 +190,10 @@ describe("bingo caller voice", () => {
     installAudioMocks();
     transientFailurePaths.add(bingoLetterAudioPath("I"));
     const player = new BingoVoicePlayer();
-    await player.enqueueNumber(16);
+    await player.enqueueNumber(17);
 
     expect(played).toEqual([
-      bingoLetterAudioPath("I"), bingoLetterAudioPath("I"), bingoNumberAudioPath(16),
+      bingoLetterAudioPath("I"), bingoLetterAudioPath("I"), bingoNumberAudioPath(17),
     ]);
     expect(audioInstances.get(bingoLetterAudioPath("I"))).toBe(2);
     expect(spoken).toEqual([]);
@@ -181,8 +204,8 @@ describe("bingo caller voice", () => {
     installAudioMocks();
     autoEnd = false;
     const player = new BingoVoicePlayer();
-    const first = player.enqueueNumber(1);
-    const second = player.enqueueNumber(16);
+    const first = player.enqueueNumber(2);
+    const second = player.enqueueNumber(17);
     const idle = player.whenIdle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     player.stop();

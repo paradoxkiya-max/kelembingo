@@ -41,6 +41,11 @@ for number in range(1, 76):
 
 assert len(list((AUDIO / "letters").glob("*.mp3"))) == 5
 assert len(list((AUDIO / "numbers").glob("*.mp3"))) == 75
+reference_calls = ("B1", "I16", "N31", "G46", "O61")
+for call in reference_calls:
+    path = AUDIO / "reference" / f"{call}.mp3"
+    assert path.is_file() and path.stat().st_size > 0, f"Missing reference call clip: {path}"
+    assert 0 < duration(path) < 3, f"Unexpected reference clip duration for {call}: {duration(path):.3f}s"
 for label, clip_duration in [*letter_durations.items(), *number_durations.items()]:
     assert 0 < clip_duration < 3, f"Unexpected duration for {label}: {clip_duration:.3f}s"
 
