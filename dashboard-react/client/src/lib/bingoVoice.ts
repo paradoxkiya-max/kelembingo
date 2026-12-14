@@ -6,6 +6,7 @@ export const BETWEEN_CALLS_GAP_MS = 250;
 
 const AUDIO_CLIP_TIMEOUT_MS = 4_000;
 const SPEECH_FALLBACK_TIMEOUT_MS = 4_000;
+const LETTER_RETRY_DELAY_MS = 120;
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -46,7 +47,7 @@ export class BingoVoicePlayer {
     this.queue = this.queue
       .then(async () => {
         if (generation !== this.generation) return;
-        const letterPlayed = await this.playClip(bingoLetterAudioPath(letter), generation);
+        const letterPlayed = await this.playLetterClip(bingoLetterAudioPath(letter), generation);
         if (!letterPlayed && generation === this.generation) {
           await this.speakLetterFallback(letter, generation);
         }
@@ -58,6 +59,10 @@ export class BingoVoicePlayer {
         await this.wait(BETWEEN_CALLS_GAP_MS, generation);
       })
       .catch(() => undefined);
+    return this.queue;
+  }
+
+  whenIdle(): Promise<void> {
     return this.queue;
   }
 
@@ -81,6 +86,19 @@ export class BingoVoicePlayer {
       this.audioCache.set(path, audio);
     }
     return audio;
+  }
+
+  private async playLetterClip(path: string, generation: number): Promise<boolean> {
+    const played = await this.playClip(path, generation);
+    if (played || generation !== this.generation || typeof Audio === "undefined" || typeof window === "undefined") {
+      return played;
+    }
+
+    // A fresh element forces mobile WebViews to retry transient media/decode failures.
+    this.audioCache.delete(path);
+    await this.wait(LETTER_RETRY_DELAY_MS, generation);
+    if (generation !== this.generation) return false;
+    return this.playClip(path, generation);
   }
 
   /** Returns false if the browser rejects, errors, or stalls on a clip. */

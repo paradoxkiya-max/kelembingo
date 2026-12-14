@@ -16,13 +16,18 @@ let spoken: string[] = [];
 let pauseCount = 0;
 const failedAudioPaths = new Set<string>();
 const rejectedAudioPaths = new Set<string>();
+const transientFailurePaths = new Set<string>();
+const audioPlayAttempts = new Map<string, number>();
+const audioInstances = new Map<string, number>();
 
 class FakeAudio {
   currentTime = 0;
   preload = "";
   private listeners = new Map<string, Set<() => void>>();
 
-  constructor(readonly src: string) {}
+  constructor(readonly src: string) {
+    audioInstances.set(this.src, (audioInstances.get(this.src) || 0) + 1);
+  }
   load() {}
   pause() { pauseCount += 1; }
   addEventListener(type: string, listener: () => void) {
@@ -35,8 +40,13 @@ class FakeAudio {
   }
   play() {
     played.push(this.src);
+    const attempts = (audioPlayAttempts.get(this.src) || 0) + 1;
+    audioPlayAttempts.set(this.src, attempts);
     if (rejectedAudioPaths.has(this.src)) {
       return Promise.reject(new Error("synthetic media playback rejection"));
+    }
+    if (transientFailurePaths.has(this.src) && attempts === 1) {
+      return Promise.reject(new Error("synthetic transient media playback rejection"));
     }
     const event = failedAudioPaths.has(this.src) ? "error" : "ended";
     if (autoEnd || event === "error") {
@@ -85,6 +95,9 @@ beforeEach(() => {
   pauseCount = 0;
   failedAudioPaths.clear();
   rejectedAudioPaths.clear();
+  transientFailurePaths.clear();
+  audioPlayAttempts.clear();
+  audioInstances.clear();
   fakeSpeechSynthesis.cancel.mockClear();
 });
 
@@ -139,15 +152,28 @@ describe("bingo caller voice", () => {
     }
     rejectedAudioPaths.add(bingoLetterAudioPath("I"));
     const player = new BingoVoicePlayer();
-    await Promise.all([16, 31, 46, 61].map((number) => player.enqueueNumber(number)));
+    const calls = [75, 30, 67, 52, 19, 65, 45, 40];
+    await Promise.all(calls.map((number) => player.enqueueNumber(number)));
 
-    expect(spoken).toEqual(["I", "N", "G", "O"]);
+    expect(spoken).toEqual(["O", "I", "O", "G", "I", "O", "N", "N"]);
+    expect(played).toEqual(calls.flatMap((number) => {
+      const letterPath = bingoLetterAudioPath(getBingoLetter(number));
+      return [letterPath, letterPath, bingoNumberAudioPath(number)];
+    }));
+    player.stop();
+  }, 15_000);
+
+  it("retries a transient letter playback failure with a fresh audio element before speaking fallback", async () => {
+    installAudioMocks();
+    transientFailurePaths.add(bingoLetterAudioPath("I"));
+    const player = new BingoVoicePlayer();
+    await player.enqueueNumber(16);
+
     expect(played).toEqual([
-      bingoLetterAudioPath("I"), bingoNumberAudioPath(16),
-      bingoLetterAudioPath("N"), bingoNumberAudioPath(31),
-      bingoLetterAudioPath("G"), bingoNumberAudioPath(46),
-      bingoLetterAudioPath("O"), bingoNumberAudioPath(61),
+      bingoLetterAudioPath("I"), bingoLetterAudioPath("I"), bingoNumberAudioPath(16),
     ]);
+    expect(audioInstances.get(bingoLetterAudioPath("I"))).toBe(2);
+    expect(spoken).toEqual([]);
     player.stop();
   });
 
@@ -157,9 +183,10 @@ describe("bingo caller voice", () => {
     const player = new BingoVoicePlayer();
     const first = player.enqueueNumber(1);
     const second = player.enqueueNumber(16);
+    const idle = player.whenIdle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     player.stop();
-    await Promise.all([first, second]);
+    await Promise.all([first, second, idle]);
 
     expect(played).toEqual([bingoLetterAudioPath("B")]);
     expect(pauseCount).toBe(2);

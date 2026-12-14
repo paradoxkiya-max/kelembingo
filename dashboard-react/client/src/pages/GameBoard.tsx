@@ -11,6 +11,7 @@ import { cardValues, fallbackCartela, isValidCartela } from "@/lib/cartelaFallba
 import { Switch } from "@/components/ui/switch";
 import { WinnerAnnouncement, type WinnerAnnouncementData } from "@/components/player/WinnerAnnouncement";
 import { BingoVoicePlayer } from "@/lib/bingoVoice";
+import { speakAmharic } from "@/lib/amharicSpeech";
 
 const letters = ["B", "I", "N", "G", "O"];
 const colors = ["#3B82F6", "#8B5CF6", "#D946EF", "#10B981", "#F97316"];
@@ -18,7 +19,6 @@ const numbers = Array.from({ length: 75 }, (_, index) => index + 1);
 const EMPTY_MARKED = new Set<number>();
 let nextAudioSessionId = 0;
 let activeSpeechSessionId = 0;
-let selectedSpeechVoice: SpeechSynthesisVoice | null = null;
 function statusRank(status?: string) { return status === "completed" ? 3 : status === "playing" ? 2 : status === "selecting" ? 1 : 0; }
 
 export default function GameBoard() {
@@ -36,6 +36,8 @@ export default function GameBoard() {
   const [marked, setMarked] = useState<Record<number, Set<number>>>({});
   const [autoMark, setAutoMark] = useState(true);
   const [voice, setVoice] = useState(true);
+  const voiceEnabledRef = useRef(voice);
+  voiceEnabledRef.current = voice;
   const [music, setMusic] = useState(false);
   const [current, setCurrent] = useState<number | null>(null);
   const voicePlayer = useRef<BingoVoicePlayer | null>(null);
@@ -224,7 +226,14 @@ export default function GameBoard() {
     setWinnerAnnouncement({ key, name, cartelaNumber, payout: Number(round.prize_per_winner || 0), isSelf: winnerId === playerId });
     if (announcedWinner.current !== key) {
       announcedWinner.current = key;
-      if (voice && activeSpeechSessionId === audioSessionId.current) speakBingo(`Cartela ${cartelaNumber}`, audioSessionId.current);
+      if (voice && activeSpeechSessionId === audioSessionId.current) {
+        const sessionId = audioSessionId.current;
+        void (voicePlayer.current?.whenIdle() || Promise.resolve()).then(() => {
+          if (voiceEnabledRef.current && activeSpeechSessionId === sessionId) {
+            speakAmharic(`Cartela ${cartelaNumber}`);
+          }
+        });
+      }
     }
   }, [navigate, playerId, round, roundId, selectionPath, voice]);
 
@@ -279,6 +288,5 @@ function CartelaLoadingCard({ number }: { number: number }) { return <div classN
 function CartelaCard({ card, marked, called, onMark }: { card: Cartela; marked: Set<number>; called: Set<number>; onMark: (number: number) => void }) { const values = cardValues(card, card.number); return <div className="cartela-container overflow-hidden rounded-xl border border-orange-400/30"><div className="cartela-header bg-gradient-to-br from-[#FF8C00] to-[#FF6B00] py-1 text-center text-[10px] font-black tracking-wider text-white">CARTELA NO: {card.number}</div><div className="grid grid-cols-5 gap-px" style={{ background: "rgba(26,26,46,0.5)" }}>{letters.map((letter, index) => <div key={letter} className="py-0.5 text-center text-[8px] font-black text-white" style={{ background: colors[index] }}>{letter}</div>)}{values.map((number, index) => { const isMarked = marked.has(number) || index === 12; return <button key={`${card.number}-${index}`} onClick={() => onMark(number)} className={`cartela-cell aspect-square text-[9px] font-black transition-transform active:scale-90 ${isMarked ? "marked bg-gradient-to-br from-[#10B981] to-[#059669] text-white shadow-[0_0_8px_rgba(16,185,129,0.3)]" : "bg-[rgba(30,35,64,0.8)] text-white/75"}`} disabled={!called.has(number) && index !== 12}>{index === 12 ? "★" : number}</button>; })}</div></div>; }
 function roundDerashPool(round: Round) { const cartelas = Math.max(0, Number(round.player_count) || 0); const stake = Math.max(0, Number(round.stake) || 0); if (round.status === "playing") return Math.round(cartelas * stake * 0.80 * 100) / 100; const authoritative = Number(round.derash); if (Number.isFinite(authoritative) && authoritative >= 0) return authoritative; return Math.round(cartelas * stake * 0.80 * 100) / 100; }
 function flattenCartela(card?: Cartela) { return cardValues(card, card?.number); }
-function speakBingo(text: string, sessionId: number) { if (activeSpeechSessionId !== sessionId || !window.speechSynthesis) return; window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); const voices = window.speechSynthesis.getVoices(); selectedSpeechVoice ||= voices.find((voice) => /^am([_-]|$)/i.test(voice.lang) || /amharic|ethiopia/i.test(voice.name)) || voices[0] || null; if (selectedSpeechVoice) { utterance.voice = selectedSpeechVoice; utterance.lang = selectedSpeechVoice.lang; } else { utterance.lang = "am-ET"; } utterance.rate = 1.12; utterance.pitch = 1; window.speechSynthesis.speak(utterance); }
 function toneClass(tone: string) { return tone === "orange" ? "border-[#FF8C00]/30 bg-[#FF8C00]/10 text-[#FF8C00]" : tone === "green" ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#34D399]" : tone === "blue" ? "border-[#3B82F6]/30 bg-[#3B82F6]/10 text-[#60A5FA]" : tone === "purple" ? "border-[#A855F7]/30 bg-[#A855F7]/10 text-[#C084FC]" : tone === "teal" ? "border-[#14B8A6]/30 bg-[#14B8A6]/10 text-[#2DD4BF]" : "border-red-400/30 bg-red-500/10 text-red-300"; }
 function tagClass(number: number) { return ["border-blue-400/40 bg-blue-500/20", "border-violet-400/40 bg-violet-500/20", "border-fuchsia-400/40 bg-fuchsia-500/20", "border-emerald-400/40 bg-emerald-500/20", "border-orange-400/40 bg-orange-500/20"][Math.floor((number - 1) / 15)] || "border-white/10 bg-white/5"; }
