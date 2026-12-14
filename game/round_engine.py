@@ -35,7 +35,22 @@ ADMIN_CUT_RATIO = 0.20          # 20% of pool goes to admin
 SELECTION_DURATION = 45          # seconds for card selection phase
 NUMBER_CALL_INTERVAL = 5        # seconds between each called number (5s countdown)
 MAX_CARTELAS_PER_PLAYER = 2
-BINGO_NUMBERS = range(1, 76)    # 1-75
+# Keep the server's caller-board order explicit. The UI renders these five
+# groups vertically under B/I/N/G/O; winner prediction must use the same
+# canonical caller sequence, not an implicit row-oriented list.
+CALLER_BOARD_COLUMNS = {
+    'B': tuple(range(1, 16)),
+    'I': tuple(range(16, 31)),
+    'N': tuple(range(31, 46)),
+    'G': tuple(range(46, 61)),
+    'O': tuple(range(61, 76)),
+}
+CALLER_BOARD_ORDER = tuple(
+    number
+    for letter in ('B', 'I', 'N', 'G', 'O')
+    for number in CALLER_BOARD_COLUMNS[letter]
+)
+BINGO_NUMBERS = CALLER_BOARD_ORDER    # 1-75, column-major caller-board order
 GAME_LENGTH_RANGE = (15, 30)    # random target: each round ends between 15-30 numbers
 
 _CARTELA_CACHE = {}   # Global cache: cartela_number -> flat cartela list
@@ -595,6 +610,12 @@ class RoundEngine:
         if not target_winner:
             target_winner = self._select_predetermined_winner(player_cartelas)
         winning_pattern = set(target_winner.get('pattern', [])) if target_winner else set()
+        if winning_pattern:
+            # A five-number line selected at call 30 cannot finish by call 30.
+            # Move the target start earlier when necessary, while preserving
+            # the configured target whenever the remaining call budget allows.
+            latest_safe_target = GAME_LENGTH_RANGE[1] - len(winning_pattern) + 1
+            game_target = min(game_target, latest_safe_target)
 
         # Phase 1: create broad, credible progress without allowing an early
         # Bingo. Target-pattern numbers are deliberately delayed until they
