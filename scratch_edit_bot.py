@@ -27,7 +27,7 @@ MAIN_INLINE_KEYBOARD = InlineKeyboardMarkup(
     start_replacement = """    text = (
         "👋 Welcome to Aki Bingo! Choose an Option below."
     )
-    banner_path = os.path.join(ASSETS_DIR, 'welcome_banner.png')
+    banner_path = os.path.join(ASSETS_DIR, 'aki-bingo.jpg')
     if os.path.exists(banner_path):
         with open(banner_path, 'rb') as photo:
             await update.effective_message.reply_photo(

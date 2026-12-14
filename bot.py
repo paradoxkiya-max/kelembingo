@@ -109,7 +109,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # New user — needs registration, show banner
         text = get_bot_text('welcome_new', db)
         kb = MAIN_INLINE_KEYBOARD
-        banner_path = os.path.join(ASSETS_DIR, 'welcome_banner.png')
+        banner_path = os.path.join(ASSETS_DIR, 'aki-bingo.jpg')
         try:
             if os.path.exists(banner_path):
                 with open(banner_path, 'rb') as photo:
