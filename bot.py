@@ -208,7 +208,42 @@ async def reg_contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
         phone = '+' + phone
 
     name = update.effective_user.first_name or ''
-    await user_manager.register_user(update.effective_user.id, name, phone, '')
+    uid = update.effective_user.id
+    try:
+        result = await user_manager.register_user(
+            uid,
+            name,
+            phone,
+            '',
+            idempotency_key=f"telegram-registration:{uid}:{update.update_id}",
+        )
+    except Exception as exc:
+        logger.error("Registration write raised for user_id=%s (%s)", uid, type(exc).__name__)
+        result = {"ok": False, "error": "database_error"}
+
+    saved_user = await user_manager.get_user(uid) if result.get("ok") else None
+    if (
+        not result.get("ok")
+        or not saved_user
+        or not saved_user.get("registered")
+        or not saved_user.get("phone")
+    ):
+        logger.warning(
+            "Registration not confirmed for user_id=%s (error=%s)",
+            uid,
+            result.get("error", "saved_state_not_verified"),
+        )
+        retry_keyboard = ReplyKeyboardMarkup(
+            [[KeyboardButton("📱 Share Contact", request_contact=True)]],
+            one_time_keyboard=True,
+            resize_keyboard=True,
+        )
+        await update.message.reply_text(
+            get_bot_text('register_failed', db),
+            reply_markup=retry_keyboard,
+        )
+        return REG_CONTACT
+
     await update.message.reply_text(
         get_bot_text('register_complete', db, name=name, phone=phone),
         reply_markup=MAIN_KEYBOARD,

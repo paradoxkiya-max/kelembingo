@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional
 import asyncio
 import math
+import uuid
 
 
 def finite_amount(value) -> Optional[float]:
@@ -280,10 +281,15 @@ class UserManager:
         users = self.users_ref.order_by('wins', 'DESCENDING').limit(limit).get()
         return [user.to_dict() for user in users]
 
-    async def register_user(self, user_id: int, name: str, phone: str, telebirr_name: str = '') -> bool:
-        user = await self.get_user(user_id)
-        if not user:
-            return False
+    async def register_user(
+        self,
+        user_id: int,
+        name: str,
+        phone: str,
+        telebirr_name: str = '',
+        idempotency_key: Optional[str] = None,
+    ) -> Dict:
+        """Register (or repair) a user and return the persistence result."""
         import settlement
         result = settlement.register_user(
             self.db,
@@ -291,15 +297,15 @@ class UserManager:
             name,
             phone,
             telebirr_name,
-            idempotency_key=f"registration:{user_id}:{phone}",
+            idempotency_key=idempotency_key or f"registration:{user_id}:{uuid.uuid4().hex}",
         )
-        return bool(result.get("ok"))
+        return result if isinstance(result, dict) else {"ok": bool(result)}
 
     async def is_registered(self, user_id: int) -> bool:
         user = await self.get_user(user_id)
         if not user:
             return False
-        return bool(user.get('registered')) and bool(user.get('phone'))
+        return bool(user.get('registered') or user.get('phone'))
 
     async def get_balance_info(self, user_id: int) -> Optional[Dict]:
         user = await self.get_user(user_id)

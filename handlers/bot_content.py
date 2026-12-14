@@ -32,6 +32,7 @@ DEFAULTS = {
     "register_already": "✅ You are already registered!\n\nName: {name}\nPhone: {phone}",
     "register_ask_contact": "📱 Tap the button below to share your contact:",
     "register_complete": "✅ Registration complete!\n\nName: {name}\nPhone: {phone}",
+    "register_failed": "⚠️ I couldn't save your registration. Your account is not registered yet. Please share your contact again to retry.",
 
     # ── Balance ──
     "balance_info": "💰 *Account Info*\n\n👤 Name: {name}\n💳 Main wallet: {balance} ETB\n🎮 Play wallet: {play_wallet} ETB\n🪙 Bonus: {bonus} coins",

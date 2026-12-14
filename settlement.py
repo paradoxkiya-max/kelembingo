@@ -172,21 +172,45 @@ def register_user(db, user_id, name, phone, telebirr_name="", idempotency_key=No
     def _apply(transaction):
         user_ref = db.collection("users").document(user_id)
         user_doc = transaction.get(user_ref)
-        if not user_doc.exists:
-            return {"ok": False, "error": "user_not_found"}
-        user = user_doc.to_dict()
-        already_registered = bool(user.get("registered")) and bool(user.get("phone"))
+        user = user_doc.to_dict() if user_doc.exists else {}
+        already_registered = bool(user.get("registered") or user.get("phone"))
         wallet = float(user.get("play_wallet", 0) or 0)
         if not already_registered:
             wallet += 10
-        transaction.update(user_ref, {
+        now = datetime.now(tz=timezone.utc)
+        registration_fields = {
             "first_name": name,
             "phone": phone,
             "telebirr_name": telebirr_name,
             "registered": True,
             "play_wallet": wallet,
-            "updated_at": datetime.now(tz=timezone.utc),
-        })
+            "updated_at": now,
+        }
+        if user_doc.exists:
+            transaction.update(user_ref, registration_fields)
+        else:
+            new_user = {
+                "user_id": int(user_id) if str(user_id).lstrip("-").isdigit() else user_id,
+                "first_name": name,
+                "username": "",
+                "balance": 0,
+                "play_wallet": wallet,
+                "bonus": 0,
+                "phone": phone,
+                "telebirr_name": telebirr_name,
+                "registered": True,
+                "total_games": 0,
+                "wins": 0,
+                "losses": 0,
+                "is_playing": False,
+                "active_round_id": None,
+                "active_round_ids": [],
+                "awaiting_screenshot": False,
+                "referred_by": None,
+                "created_at": now,
+                "updated_at": now,
+            }
+            transaction.set(user_ref, new_user)
         return {"ok": True, "welcome_bonus": 10 if not already_registered else 0}
 
     return firestore_db.run_idempotent(
