@@ -13,6 +13,7 @@ import {
 
 let autoEnd = true;
 let played: string[] = [];
+let playTimes: number[] = [];
 let pauseCount = 0;
 const failedAudioPaths = new Set<string>();
 const rejectedAudioPaths = new Set<string>();
@@ -40,6 +41,7 @@ class FakeAudio {
   }
   play() {
     played.push(this.src);
+    playTimes.push(Date.now());
     const attempts = (audioPlayAttempts.get(this.src) || 0) + 1;
     audioPlayAttempts.set(this.src, attempts);
     if (rejectedAudioPaths.has(this.src)) {
@@ -62,14 +64,15 @@ class FakeAudio {
 function installAudioMocks() {
   vi.stubGlobal("Audio", FakeAudio);
   vi.stubGlobal("window", {
-    setTimeout: globalThis.setTimeout.bind(globalThis),
-    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
+    clearTimeout: (...args: Parameters<typeof clearTimeout>) => globalThis.clearTimeout(...args),
   });
 }
 
 beforeEach(() => {
   autoEnd = true;
   played = [];
+  playTimes = [];
   pauseCount = 0;
   failedAudioPaths.clear();
   rejectedAudioPaths.clear();
@@ -108,7 +111,7 @@ describe("bingo caller voice", () => {
 
   it("plays each English letter before its number and preserves queued order", async () => {
     installAudioMocks();
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     await Promise.all([2, 17, 32, 47, 62].map((number) => player.enqueueNumber(number)));
 
     expect(played).toEqual([
@@ -123,7 +126,7 @@ describe("bingo caller voice", () => {
 
   it("plays the five supplied complete-call reference clips without duplicating their letter", async () => {
     installAudioMocks();
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     const numbers = [1, 16, 31, 46, 61];
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
@@ -133,7 +136,7 @@ describe("bingo caller voice", () => {
 
   it("falls back to the prerecorded letter and number if a reference clip cannot play", async () => {
     installAudioMocks();
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     const referencePath = bingoReferenceAudioPath(1)!;
     failedAudioPaths.add(referencePath);
     await player.enqueueNumber(1);
@@ -148,7 +151,7 @@ describe("bingo caller voice", () => {
       failedAudioPaths.add(bingoLetterAudioPath(letter));
     }
     rejectedAudioPaths.add(bingoLetterAudioPath("I"));
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     const calls = [75, 30, 67, 52, 19, 65, 45, 40];
     await Promise.all(calls.map((number) => player.enqueueNumber(number)));
 
@@ -162,7 +165,7 @@ describe("bingo caller voice", () => {
   it("retries a transient letter playback failure with a fresh prerecorded audio element", async () => {
     installAudioMocks();
     transientFailurePaths.add(bingoLetterAudioPath("I"));
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     await player.enqueueNumber(17);
 
     expect(played).toEqual([
@@ -175,7 +178,7 @@ describe("bingo caller voice", () => {
   it("stops the current clip and drops queued calls when disabled", async () => {
     installAudioMocks();
     autoEnd = false;
-    const player = new BingoVoicePlayer();
+    const player = new BingoVoicePlayer(0);
     const first = player.enqueueNumber(2);
     const second = player.enqueueNumber(17);
     const idle = player.whenIdle();
@@ -185,5 +188,26 @@ describe("bingo caller voice", () => {
 
     expect(played).toEqual([bingoLetterAudioPath("B")]);
     expect(pauseCount).toBe(2);
+  });
+
+  it("keeps queued calls five seconds apart when realtime snapshots arrive together", async () => {
+    installAudioMocks();
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const player = new BingoVoicePlayer();
+    const first = player.enqueueNumber(2);
+    const second = player.enqueueNumber(17);
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LETTER_NUMBER_GAP_MS);
+    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS - LETTER_NUMBER_GAP_MS - 1);
+    expect(playTimes).toEqual([startedAt, startedAt + LETTER_NUMBER_GAP_MS]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(LETTER_NUMBER_GAP_MS + BETWEEN_CALLS_GAP_MS);
+    await Promise.all([first, second]);
+    expect(playTimes[2]).toBe(startedAt + BINGO_CALL_INTERVAL_MS);
+    player.stop();
+    vi.useRealTimers();
   });
 });

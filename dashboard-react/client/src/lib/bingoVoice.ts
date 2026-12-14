@@ -46,6 +46,9 @@ export class BingoVoicePlayer {
   private activeAudio: HTMLAudioElement | null = null;
   private finishActive: (() => void) | null = null;
   private generation = 0;
+  private lastCallStartedAt = 0;
+
+  constructor(private readonly callIntervalMs = BINGO_CALL_INTERVAL_MS) {}
 
   preload(): void {
     if (typeof Audio === "undefined") return;
@@ -61,6 +64,10 @@ export class BingoVoicePlayer {
     this.queue = this.queue
       .then(async () => {
         if (generation !== this.generation) return;
+        const waitForCadence = this.lastCallStartedAt + this.callIntervalMs - Date.now();
+        if (waitForCadence > 0) await this.wait(waitForCadence, generation);
+        if (generation !== this.generation) return;
+        this.lastCallStartedAt = Date.now();
         if (referencePath) {
           const referencePlayed = await this.playClip(referencePath, generation);
           if (generation !== this.generation) return;
@@ -87,6 +94,7 @@ export class BingoVoicePlayer {
 
   stop(): void {
     this.generation += 1;
+    this.lastCallStartedAt = 0;
     this.finishActive?.();
     this.activeAudio?.pause();
     if (this.activeAudio) this.activeAudio.currentTime = 0;
