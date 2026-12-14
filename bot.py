@@ -9,7 +9,8 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 
 from telegram import (
-    Update, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove,
+    Update, BotCommand, MenuButtonCommands, KeyboardButton,
+    ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo,
 )
 from telegram.ext import (
@@ -1090,10 +1091,45 @@ async def handle_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ═══════════════════════════════════════════════════════════════════
 # Main
 # ═══════════════════════════════════════════════════════════════════
+async def _configure_telegram_menu(application: Application):
+    """Expose the bot's supported commands in Telegram's input-area menu."""
+    commands = [
+        BotCommand("start", "Start the bot and open the menu"),
+        BotCommand("play", "Play Bingo"),
+        BotCommand("register", "Register your account"),
+        BotCommand("balance", "Check your balance"),
+        BotCommand("deposit", "Deposit funds"),
+        BotCommand("withdraw", "Withdraw funds"),
+        BotCommand("transfer", "Transfer funds"),
+        BotCommand("invite", "Invite friends"),
+        BotCommand("bonus", "Convert bonus"),
+        BotCommand("leaderboard", "View the leaderboard"),
+        BotCommand("history", "View game history"),
+        BotCommand("stats", "View your game statistics"),
+        BotCommand("help", "Show instructions"),
+        BotCommand("support", "Contact support"),
+    ]
+    try:
+        await application.bot.set_my_commands(commands)
+        await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        logger.info("Telegram input menu configured with %d commands", len(commands))
+    except Exception:
+        logger.warning("Could not configure Telegram input menu", exc_info=True)
+
+
 def create_application():
     """Build the game bot Application for polling or webhook delivery."""
     preload_bot_content(db)
-    app = Application.builder().token(BOT_TOKEN).read_timeout(30).write_timeout(30).connect_timeout(30).pool_timeout(30).build()
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(_configure_telegram_menu)
+        .read_timeout(30)
+        .write_timeout(30)
+        .connect_timeout(30)
+        .pool_timeout(30)
+        .build()
+    )
 
 
     # ─── /start ───
