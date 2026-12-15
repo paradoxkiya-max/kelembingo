@@ -1,6 +1,6 @@
 // Style reminder: replicate the legacy Telegram Mini App chrome: compact centered title bar, close/overflow controls, and fixed four-item bottom nav.
 
-import { Clock3, Gamepad2, History as HistoryIcon, MoreVertical, UserRound, WalletCards, X } from "lucide-react";
+import { Gamepad2, History as HistoryIcon, MoreVertical, Settings as SettingsIcon, UserRound, WalletCards, X } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
 const navItems = [
@@ -8,6 +8,7 @@ const navItems = [
   { href: "/history", label: "History", icon: HistoryIcon },
   { href: "/wallet", label: "Wallet", icon: WalletCards },
   { href: "/profile", label: "Profile", icon: UserRound },
+  { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 
 type TelegramApp = { close?: () => void; showPopup?: (options: { title: string; message: string }) => void };
@@ -27,6 +28,6 @@ export default function PlayerShell({ children }: { children: React.ReactNode })
       <button onClick={() => telegramApp()?.showPopup?.({ title: "Aki Bingo", message: "A fun bingo game! Select stake and play." })} className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/70 transition-colors hover:text-white" aria-label="About Aki Bingo"><MoreVertical className="h-4 w-4" /></button>
     </header>
     <main className={`screen-transition flex-1 ${immersive ? "pb-0" : "pb-20"}`}>{children}</main>
-    {!immersive && <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[420px] -translate-x-1/2 items-center justify-around border-t border-white/10 bg-[#0D1117]/95 px-3 py-2 backdrop-blur-sm" aria-label="Player navigation">{navItems.map(({ href, label, icon: Icon }) => { const active = href === "/" ? location === "/" : location.startsWith(href); return <Link key={href} href={href} className={`nav-item flex flex-col items-center gap-1 px-4 py-1 text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00] ${active ? "text-[#FF8C00]" : "text-white/90 hover:text-white"}`} aria-current={active ? "page" : undefined}><Icon className="h-6 w-6" strokeWidth={active ? 2.5 : 2} />{label}</Link>; })}</nav>}
+    {!immersive && <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[420px] -translate-x-1/2 items-center justify-around border-t border-white/10 bg-[#0D1117]/95 px-1 py-2 backdrop-blur-sm" aria-label="Player navigation">{navItems.map(({ href, label, icon: Icon }) => { const active = href === "/" ? location === "/" : location.startsWith(href); return <Link key={href} href={href} className={`nav-item flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-1 text-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00] ${active ? "text-[#FF8C00]" : "text-white/90 hover:text-white"}`} aria-current={active ? "page" : undefined}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} />{label}</Link>; })}</nav>}
   </div></div>;
 }
