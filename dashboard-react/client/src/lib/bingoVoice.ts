@@ -69,6 +69,19 @@ export class BingoVoicePlayer {
     return this.enqueue(bingoCallAudioPath(number), "call");
   }
 
+  /**
+   * Fetch every call clip (and the win jingle) once so a call starts
+   * instantly instead of downloading inside its five-second window.
+   * Idempotent: the audio cache means a second call does no work.
+   */
+  preloadAll(): void {
+    if (typeof Audio === "undefined") return;
+    for (let number = 1; number <= BINGO_NUMBER_COUNT; number += 1) {
+      this.getAudio(bingoCallAudioPath(number));
+    }
+    this.getAudio(bingoWinAudioPath());
+  }
+
   /** Play the win jingle after the calls that are already queued. */
   playWin(): Promise<void> {
     return this.enqueue(bingoWinAudioPath(), "win");

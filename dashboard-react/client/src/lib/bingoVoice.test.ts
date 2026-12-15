@@ -205,4 +205,17 @@ describe("bingo caller voice", () => {
     expect(played).toHaveLength(1);
     expect(played[0].startsWith("data:audio/wav;base64,")).toBe(true);
   });
+
+  it("preloads all 75 calls and the win clip exactly once", () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer();
+    player.preloadAll();
+    player.preloadAll();
+
+    expect(audioInstances.size).toBe(76);
+    expect(audioInstances.has(bingoCallAudioPath(1))).toBe(true);
+    expect(audioInstances.has(bingoCallAudioPath(75))).toBe(true);
+    expect(audioInstances.has(bingoWinAudioPath())).toBe(true);
+    expect(played).toEqual([]);
+  });
 });

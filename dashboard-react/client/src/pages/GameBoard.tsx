@@ -56,6 +56,12 @@ export default function GameBoard() {
     };
   }, []);
 
+  // Warm every clip while the round is still in selection, so each announcement
+  // starts instantly inside its five-second window.
+  useEffect(() => {
+    if (voice) voicePlayer.current?.preloadAll();
+  }, [voice]);
+
   // Mobile WebViews only allow media that was first started inside a user
   // gesture. The game screen always follows a tap, so unlock on the first one.
   useEffect(() => {
