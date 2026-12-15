@@ -982,13 +982,10 @@ class RoundEngine:
         # are mathematically required to finish within the 15–30 call window;
         # otherwise every cartela has a chance to look competitive.
         if next_call_index < game_target:
-            # Both loops below used to re-count every pattern for every
-            # candidate: O(75 x cards x patterns) per call, which costs seconds
-            # once a few hundred cartelas are in play. _phase1_state computes the
-            # same facts once per card instead.
+            # Do not score or favor numbers by card progress: that made calls
+            # cluster around a column (as if the game were predicting a card).
+            # We only compute which calls must be held to prevent an early win.
             state = self._phase1_state(player_cartelas, called_set)
-            entries_remaining = state['remaining']
-            entries_closest = state['closest']
 
             safe_candidates = []
             if not state['already_complete']:
@@ -1005,24 +1002,10 @@ class RoundEngine:
             else:
                 candidates = [n for n in safe_candidates if n not in winning_pattern] or safe_candidates
 
-            # Favor calls that advance several cards or several incomplete
-            # patterns. Randomly choose from the strongest band rather than
-            # always choosing the single highest score, keeping the sequence
-            # non-repetitive and less visually predictive.
-            scored = []
-            for candidate in candidates:
-                progress = 0
-                for best, closest in zip(entries_remaining, entries_closest):
-                    if candidate in closest:
-                        # One fewer number left, so score the tighter cards higher.
-                        progress += 1 + max(0, 4 - (best - 1))
-                scored.append((candidate, progress))
-            if scored:
-                best_score = max(score for _, score in scored)
-                suspense_band = [candidate for candidate, score in scored if score >= best_score * 0.70]
-                number = _SECURE_RANDOM.choice(suspense_band or scored or available or [number])
-            else:
-                number = _SECURE_RANDOM.choice(available or [number])
+            # Select uniformly from eligible calls with the secure RNG. The
+            # winner timing constraints still apply, but card-progress scoring
+            # no longer biases the visible sequence toward one column.
+            number = _SECURE_RANDOM.choice(candidates or safe_candidates or available or [number])
         else:
             # Phase 2 still completes the selected target, but randomizes the
             # order of its remaining numbers instead of using a fixed pattern
