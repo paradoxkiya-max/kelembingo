@@ -2,14 +2,16 @@
 
 import { Gamepad2, History as HistoryIcon, MoreVertical, Settings as SettingsIcon, UserRound, WalletCards, X } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { getPlayerLanguage, playerCopy, type PlayerLanguage } from "@/lib/playerPreferences";
 
 const navItems = [
-  { href: "/", label: "Game", icon: Gamepad2 },
-  { href: "/history", label: "History", icon: HistoryIcon },
-  { href: "/wallet", label: "Wallet", icon: WalletCards },
-  { href: "/profile", label: "Profile", icon: UserRound },
-  { href: "/settings", label: "Settings", icon: SettingsIcon },
-];
+  { href: "/", key: "game", icon: Gamepad2 },
+  { href: "/history", key: "history", icon: HistoryIcon },
+  { href: "/wallet", key: "wallet", icon: WalletCards },
+  { href: "/profile", key: "profile", icon: UserRound },
+  { href: "/settings", key: "settings", icon: SettingsIcon },
+] as const;
 
 type TelegramApp = { close?: () => void; showPopup?: (options: { title: string; message: string }) => void };
 
@@ -19,6 +21,13 @@ function telegramApp() {
 
 export default function PlayerShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
+  const [language, setLanguage] = useState<PlayerLanguage>(getPlayerLanguage);
+  const t = playerCopy(language);
+  useEffect(() => {
+    const sync = () => setLanguage(getPlayerLanguage());
+    window.addEventListener("aki-bingo:preferences", sync);
+    return () => window.removeEventListener("aki-bingo:preferences", sync);
+  }, []);
   const immersive = location === "/select" || location === "/game";
 
   return <div className="player-app min-h-screen bg-[#0D1117] text-white"><div className="mx-auto flex min-h-screen w-full max-w-[420px] flex-col bg-[linear-gradient(180deg,#0D1117_0%,#0A1628_42%,#111827_100%)] shadow-[0_0_80px_rgba(0,0,0,0.35)]">
@@ -28,6 +37,6 @@ export default function PlayerShell({ children }: { children: React.ReactNode })
       <button onClick={() => telegramApp()?.showPopup?.({ title: "Aki Bingo", message: "A fun bingo game! Select stake and play." })} className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/70 transition-colors hover:text-white" aria-label="About Aki Bingo"><MoreVertical className="h-4 w-4" /></button>
     </header>
     <main className={`screen-transition flex-1 ${immersive ? "pb-0" : "pb-20"}`}>{children}</main>
-    {!immersive && <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[420px] -translate-x-1/2 items-center justify-around border-t border-white/10 bg-[#0D1117]/95 px-1 py-2 backdrop-blur-sm" aria-label="Player navigation">{navItems.map(({ href, label, icon: Icon }) => { const active = href === "/" ? location === "/" : location.startsWith(href); return <Link key={href} href={href} className={`nav-item flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-1 text-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00] ${active ? "text-[#FF8C00]" : "text-white/90 hover:text-white"}`} aria-current={active ? "page" : undefined}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} />{label}</Link>; })}</nav>}
+    {!immersive && <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[420px] -translate-x-1/2 items-center justify-around border-t border-white/10 bg-[#0D1117]/95 px-1 py-2 backdrop-blur-sm" aria-label="Player navigation">{navItems.map(({ href, key, icon: Icon }) => { const active = href === "/" ? location === "/" : location.startsWith(href); return <Link key={href} href={href} className={`nav-item flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-1 text-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00] ${active ? "text-[#FF8C00]" : "text-white/90 hover:text-white"}`} aria-current={active ? "page" : undefined}><Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} />{t(key)}</Link>; })}</nav>}
   </div></div>;
 }

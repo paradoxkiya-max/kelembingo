@@ -1,23 +1,17 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Moon, Volume2, VolumeX, Sun, BookOpen } from "lucide-react";
-
-const languages = [
-  ["en", "English", "🇬🇧"], ["am", "አማርኛ", "🇪🇹"], ["ti", "ትግርኛ", "🇪🇹"], ["om", "Afaan Oromoo", "🇪🇹"], ["so", "Soomaali", "🇪🇹"],
-] as const;
+import { PLAYER_LANGUAGES, getPlayerLanguage, getPlayerSoundEnabled, playerCopy, setPlayerPreference, type PlayerLanguage } from "@/lib/playerPreferences";
 
 const rules = [
-  ["Card selection", "Choose up to two cartelas during the live selection window. Each card uses the selected stake from your wallet."],
-  ["Gameplay", "Numbers from 1 to 75 are called live. Mark matching numbers on your cartela or use Auto mark on the game board."],
-  ["Winning patterns", "Complete a horizontal row, vertical column, diagonal, or the four corners. Only the server can confirm a valid win."],
-  ["Claiming the prize", "Press BINGO when your pattern is complete. The verified prize is shown in the winner announcement."],
-  ["Fair play", "False claims are rejected for the round. Repeated invalid claims may restrict access."],
+  ["cardSelection", "cardSelectionDesc"], ["gameplay", "gameplayDesc"], ["winningPatterns", "winningPatternsDesc"], ["claiming", "claimingDesc"], ["fairPlay", "fairPlayDesc"],
 ] as const;
 
 export default function Settings() {
   const [dark, setDark] = useState(() => localStorage.getItem("aki-bingo:theme") !== "light");
-  const [sound, setSound] = useState(() => localStorage.getItem("aki-bingo:sound") !== "off");
-  const [language, setLanguage] = useState(() => localStorage.getItem("aki-bingo:language") || "en");
+  const [sound, setSound] = useState(getPlayerSoundEnabled);
+  const [language, setLanguage] = useState<PlayerLanguage>(getPlayerLanguage);
   const [openRule, setOpenRule] = useState<number | null>(null);
+  const t = playerCopy(language);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -25,23 +19,34 @@ export default function Settings() {
     localStorage.setItem("aki-bingo:theme", dark ? "dark" : "light");
   }, [dark]);
 
+  useEffect(() => {
+    const sync = () => { setLanguage(getPlayerLanguage()); setSound(getPlayerSoundEnabled()); };
+    window.addEventListener("aki-bingo:preferences", sync);
+    return () => window.removeEventListener("aki-bingo:preferences", sync);
+  }, []);
+
   function toggleSound() {
     const next = !sound;
     setSound(next);
-    localStorage.setItem("aki-bingo:sound", next ? "on" : "off");
+    setPlayerPreference("aki-bingo:sound", next ? "on" : "off");
+  }
+
+  function chooseLanguage(code: PlayerLanguage) {
+    setLanguage(code);
+    setPlayerPreference("aki-bingo:language", code);
   }
 
   return <div className="min-h-[calc(100vh-56px)] bg-[linear-gradient(180deg,#0D1117_0%,#0A1628_42%,#111827_100%)] px-4 py-5 pb-24">
-    <div className="mb-6"><h1 className="text-xl font-black uppercase tracking-wider text-white">Settings</h1><p className="mt-1 text-[11px] text-white/40">Customize your Aki Bingo experience</p></div>
-    <SectionLabel>Preferences</SectionLabel>
+    <div className="mb-6"><h1 className="text-xl font-black uppercase tracking-wider text-white">{t("settings")}</h1><p className="mt-1 text-[11px] text-white/40">{t("settingsSubtitle")}</p></div>
+    <SectionLabel>{t("preferences")}</SectionLabel>
     <div className="mb-5 overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25">
-      <SettingRow icon={sound ? <Volume2 className="h-4 w-4 text-emerald-300" /> : <VolumeX className="h-4 w-4 text-red-300" />} title="Sound" subtitle={sound ? "Enabled" : "Muted"} onClick={toggleSound} value={sound} />
-      <SettingRow icon={dark ? <Moon className="h-4 w-4 text-blue-300" /> : <Sun className="h-4 w-4 text-orange-300" />} title="Night mode" subtitle={dark ? "Dark" : "Light"} onClick={() => setDark((value) => !value)} value={dark} last />
+      <SettingRow icon={sound ? <Volume2 className="h-4 w-4 text-emerald-300" /> : <VolumeX className="h-4 w-4 text-red-300" />} title={t("sound")} subtitle={sound ? t("enabled") : t("muted")} onClick={toggleSound} value={sound} />
+      <SettingRow icon={dark ? <Moon className="h-4 w-4 text-blue-300" /> : <Sun className="h-4 w-4 text-orange-300" />} title={t("nightMode")} subtitle={dark ? t("dark") : t("light")} onClick={() => setDark((value) => !value)} value={dark} last />
     </div>
-    <SectionLabel>Language</SectionLabel>
-    <div className="mb-5 overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25">{languages.map(([code, label, flag], index) => <button key={code} onClick={() => { setLanguage(code); localStorage.setItem("aki-bingo:language", code); }} className={`flex w-full items-center gap-3 px-4 py-3.5 text-left ${index < languages.length - 1 ? "border-b border-white/[0.05]" : ""} ${language === code ? "bg-orange-500/[0.08]" : ""}`}><span className="w-7 text-center text-xl">{flag}</span><span className={`flex-1 text-sm font-bold ${language === code ? "text-orange-200" : "text-white/55"}`}>{label}</span>{language === code && <span className="h-2 w-2 rounded-full bg-orange-400 shadow-[0_0_10px_rgba(255,140,0,.8)]" />}</button>)}</div>
-    <SectionLabel>Information</SectionLabel>
-    <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25"><div className="flex items-center gap-3 border-b border-white/[0.05] px-4 py-3.5"><div className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-500/10"><BookOpen className="h-4 w-4 text-orange-300" /></div><span className="text-sm font-black text-white">Game Rules</span></div>{rules.map(([title, description], index) => <div key={title} className={index < rules.length - 1 ? "border-b border-white/[0.05]" : ""}><button onClick={() => setOpenRule(openRule === index ? null : index)} className="flex w-full items-center justify-between px-4 py-3.5 text-left"><span className={`text-[11px] font-bold ${openRule === index ? "text-orange-200" : "text-white/55"}`}>{title}</span><ChevronDown className={`h-4 w-4 text-white/35 transition-transform ${openRule === index ? "rotate-180" : ""}`} /></button>{openRule === index && <p className="px-4 pb-4 text-xs leading-5 text-white/45">{description}</p>}</div>)}</div>
+    <SectionLabel>{t("language")}</SectionLabel>
+    <div className="mb-5 overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25">{PLAYER_LANGUAGES.map(([code, label, flag], index) => <button key={code} onClick={() => chooseLanguage(code)} className={`flex w-full items-center gap-3 px-4 py-3.5 text-left ${index < PLAYER_LANGUAGES.length - 1 ? "border-b border-white/[0.05]" : ""} ${language === code ? "bg-cyan-500/[0.08]" : ""}`}><span className="w-7 text-center text-xl">{flag}</span><span className={`flex-1 text-sm font-bold ${language === code ? "text-cyan-200" : "text-white/55"}`}>{label}</span>{language === code && <span className="flex h-5 w-5 items-center justify-center rounded-full border border-cyan-300/40 bg-cyan-300/15 text-[11px] text-cyan-200">✓</span>}</button>)}</div>
+    <SectionLabel>{t("information")}</SectionLabel>
+    <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25"><div className="flex items-center gap-3 border-b border-white/[0.05] px-4 py-3.5"><div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500/10"><BookOpen className="h-4 w-4 text-cyan-300" /></div><span className="text-sm font-black text-white">{t("gameRules")}</span></div>{rules.map(([title, description], index) => <div key={title} className={index < rules.length - 1 ? "border-b border-white/[0.05]" : ""}><button onClick={() => setOpenRule(openRule === index ? null : index)} className="flex w-full items-center justify-between px-4 py-3.5 text-left"><span className={`text-[11px] font-bold ${openRule === index ? "text-cyan-200" : "text-white/55"}`}>{t(title)}</span><ChevronDown className={`h-4 w-4 text-white/35 transition-transform ${openRule === index ? "rotate-180" : ""}`} /></button>{openRule === index && <p className="px-4 pb-4 text-xs leading-5 text-white/45">{t(description)}</p>}</div>)}</div>
     <p className="mt-6 text-center text-[9px] font-bold uppercase tracking-widest text-white/20">Aki Bingo · player game</p>
   </div>;
 }
