@@ -4,10 +4,8 @@ import {
   BINGO_CALL_INTERVAL_MS,
   BINGO_LETTERS,
   BingoVoicePlayer,
-  LETTER_NUMBER_GAP_MS,
-  bingoLetterAudioPath,
-  bingoNumberAudioPath,
-  bingoReferenceAudioPath,
+  bingoCallAudioPath,
+  bingoWinAudioPath,
   getBingoLetter,
 } from "./bingoVoice";
 
@@ -82,20 +80,20 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("bingo caller voice", () => {
-  it("maps all 75 numbers to their standard 15-number B/I/N/G/O columns", () => {
+  it("maps all 75 numbers to the sounds folder and its 15-number B/I/N/G/O columns", () => {
     expect(BINGO_LETTERS).toEqual(["B", "I", "N", "G", "O"]);
     expect(BINGO_CALL_INTERVAL_MS).toBe(5_000);
-    expect(LETTER_NUMBER_GAP_MS).toBe(550);
     expect(BETWEEN_CALLS_GAP_MS).toBe(250);
+    expect(bingoWinAudioPath()).toBe("/sounds/bingowin.mp3");
     for (let number = 1; number <= 75; number += 1) {
-      expect(getBingoLetter(number)).toBe(BINGO_LETTERS[Math.floor((number - 1) / 15)]);
-      expect(bingoNumberAudioPath(number)).toBe(
-        `/audio/bingo-caller/numbers/${String(number).padStart(3, "0")}.mp3`,
-      );
+      const letter = BINGO_LETTERS[Math.floor((number - 1) / 15)];
+      expect(getBingoLetter(number)).toBe(letter);
+      expect(bingoCallAudioPath(number)).toBe(`/sounds/${letter}${number}.mp3`);
     }
     expect([1, 15, 16, 30, 31, 45, 46, 60, 61, 75].map(getBingoLetter)).toEqual([
       "B", "B", "I", "I", "N", "N", "G", "G", "O", "O",
@@ -105,73 +103,41 @@ describe("bingo caller voice", () => {
   it("rejects numbers outside the 1–75 caller assets", () => {
     for (const number of [0, 76, -1, 1.5, Number.NaN]) {
       expect(() => getBingoLetter(number)).toThrow(RangeError);
-      expect(() => bingoNumberAudioPath(number)).toThrow(RangeError);
+      expect(() => bingoCallAudioPath(number)).toThrow(RangeError);
     }
   });
 
-  it("plays each English letter before its number and preserves queued order", async () => {
+  it("plays one complete announcement per call and preserves queued order", async () => {
     installAudioMocks();
     const player = new BingoVoicePlayer(0);
-    await Promise.all([2, 17, 32, 47, 62].map((number) => player.enqueueNumber(number)));
-
-    expect(played).toEqual([
-      bingoLetterAudioPath("B"), bingoNumberAudioPath(2),
-      bingoLetterAudioPath("I"), bingoNumberAudioPath(17),
-      bingoLetterAudioPath("N"), bingoNumberAudioPath(32),
-      bingoLetterAudioPath("G"), bingoNumberAudioPath(47),
-      bingoLetterAudioPath("O"), bingoNumberAudioPath(62),
-    ]);
-    player.stop();
-  });
-
-  it("plays the five supplied complete-call reference clips without duplicating their letter", async () => {
-    installAudioMocks();
-    const player = new BingoVoicePlayer(0);
-    const numbers = [1, 16, 31, 46, 61];
+    const numbers = [2, 17, 32, 47, 62];
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
-    expect(played).toEqual(numbers.map((number) => bingoReferenceAudioPath(number)));
+    expect(played).toEqual(numbers.map((number) => bingoCallAudioPath(number)));
     player.stop();
   });
 
-  it("falls back to the prerecorded letter and number if a reference clip cannot play", async () => {
+  it("retries a transient playback failure with a fresh audio element", async () => {
     installAudioMocks();
-    const player = new BingoVoicePlayer(0);
-    const referencePath = bingoReferenceAudioPath(1)!;
-    failedAudioPaths.add(referencePath);
-    await player.enqueueNumber(1);
-
-    expect(played).toEqual([referencePath, bingoLetterAudioPath("B"), bingoNumberAudioPath(1)]);
-    player.stop();
-  });
-
-  it("continues with the prerecorded number when a letter clip fails", async () => {
-    installAudioMocks();
-    for (const letter of ["N", "G", "O"] as const) {
-      failedAudioPaths.add(bingoLetterAudioPath(letter));
-    }
-    rejectedAudioPaths.add(bingoLetterAudioPath("I"));
-    const player = new BingoVoicePlayer(0);
-    const calls = [75, 30, 67, 52, 19, 65, 45, 40];
-    await Promise.all(calls.map((number) => player.enqueueNumber(number)));
-
-    expect(played).toEqual(calls.flatMap((number) => {
-      const letterPath = bingoLetterAudioPath(getBingoLetter(number));
-      return [letterPath, letterPath, bingoNumberAudioPath(number)];
-    }));
-    player.stop();
-  }, 15_000);
-
-  it("retries a transient letter playback failure with a fresh prerecorded audio element", async () => {
-    installAudioMocks();
-    transientFailurePaths.add(bingoLetterAudioPath("I"));
+    const path = bingoCallAudioPath(17);
+    transientFailurePaths.add(path);
     const player = new BingoVoicePlayer(0);
     await player.enqueueNumber(17);
 
-    expect(played).toEqual([
-      bingoLetterAudioPath("I"), bingoLetterAudioPath("I"), bingoNumberAudioPath(17),
-    ]);
-    expect(audioInstances.get(bingoLetterAudioPath("I"))).toBe(2);
+    expect(played).toEqual([path, path]);
+    expect(audioInstances.get(path)).toBe(2);
+    player.stop();
+  });
+
+  it("does not replay a call whose clip is permanently broken", async () => {
+    installAudioMocks();
+    const path = bingoCallAudioPath(2);
+    rejectedAudioPaths.add(path);
+    const player = new BingoVoicePlayer(0);
+    await player.enqueueNumber(2);
+
+    // One attempt plus one retry, then the queue moves on.
+    expect(played).toEqual([path, path]);
     player.stop();
   });
 
@@ -186,7 +152,7 @@ describe("bingo caller voice", () => {
     player.stop();
     await Promise.all([first, second, idle]);
 
-    expect(played).toEqual([bingoLetterAudioPath("B")]);
+    expect(played).toEqual([bingoCallAudioPath(2)]);
     expect(pauseCount).toBe(2);
   });
 
@@ -199,15 +165,39 @@ describe("bingo caller voice", () => {
     const second = player.enqueueNumber(17);
 
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(LETTER_NUMBER_GAP_MS);
-    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS - LETTER_NUMBER_GAP_MS - 1);
-    expect(playTimes).toEqual([startedAt, startedAt + LETTER_NUMBER_GAP_MS]);
+    await vi.advanceTimersByTimeAsync(BETWEEN_CALLS_GAP_MS);
+    expect(playTimes).toEqual([startedAt]);
 
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.advanceTimersByTimeAsync(LETTER_NUMBER_GAP_MS + BETWEEN_CALLS_GAP_MS);
+    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS - BETWEEN_CALLS_GAP_MS);
+    expect(playTimes).toEqual([startedAt, startedAt + BINGO_CALL_INTERVAL_MS]);
+
+    await vi.advanceTimersByTimeAsync(BETWEEN_CALLS_GAP_MS);
     await Promise.all([first, second]);
-    expect(playTimes[2]).toBe(startedAt + BINGO_CALL_INTERVAL_MS);
     player.stop();
     vi.useRealTimers();
+  });
+
+  it("plays the win jingle after calls that are still queued", async () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer(0);
+    const call = player.enqueueNumber(46);
+    const win = player.playWin();
+    await Promise.all([call, win]);
+
+    expect(played).toEqual([bingoCallAudioPath(46), bingoWinAudioPath()]);
+    player.stop();
+  });
+
+  it("drops the win jingle when the voice is stopped", async () => {
+    installAudioMocks();
+    autoEnd = false;
+    const player = new BingoVoicePlayer(0);
+    const call = player.enqueueNumber(2);
+    const win = player.playWin();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    player.stop();
+    await Promise.all([call, win]);
+
+    expect(played).toEqual([bingoCallAudioPath(2)]);
   });
 });

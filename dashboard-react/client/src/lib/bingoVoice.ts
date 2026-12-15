@@ -1,11 +1,10 @@
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 export const BINGO_CALL_INTERVAL_MS = 5_000;
-export const LETTER_NUMBER_GAP_MS = 550;
 export const BETWEEN_CALLS_GAP_MS = 250;
 
 const AUDIO_CLIP_TIMEOUT_MS = 4_000;
-const LETTER_RETRY_DELAY_MS = 120;
+const CLIP_RETRY_DELAY_MS = 120;
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -16,30 +15,21 @@ export function getBingoLetter(number: number): BingoLetter {
   return BINGO_LETTERS[Math.floor((number - 1) / 15)];
 }
 
-export function bingoLetterAudioPath(letter: BingoLetter): string {
-  return `/audio/bingo-caller/letters/${letter}.mp3`;
+/**
+ * The one prerecorded announcement for a call, from the sounds folder:
+ * /sounds/B1.mp3 … /sounds/O75.mp3. Each clip already says both the
+ * column letter and the number, so nothing is played twice.
+ */
+export function bingoCallAudioPath(number: number): string {
+  return `/sounds/${getBingoLetter(number)}${number}.mp3`;
 }
 
-export function bingoNumberAudioPath(number: number): string {
-  getBingoLetter(number);
-  return `/audio/bingo-caller/numbers/${String(number).padStart(3, "0")}.mp3`;
+/** The win jingle, from the same sounds folder. */
+export function bingoWinAudioPath(): string {
+  return "/sounds/bingowin.mp3";
 }
 
-const REFERENCE_CALL_FILES: Partial<Record<number, string>> = {
-  1: "B1",
-  16: "I16",
-  31: "N31",
-  46: "G46",
-  61: "O61",
-};
-
-export function bingoReferenceAudioPath(number: number): string | null {
-  getBingoLetter(number);
-  const clip = REFERENCE_CALL_FILES[number];
-  return clip ? `/audio/bingo-caller/reference/${clip}.mp3` : null;
-}
-
-/** Plays only the prerecorded caller voice: one column letter, then its number. */
+/** Plays the prerecorded caller voice: one complete announcement per number. */
 export class BingoVoicePlayer {
   private readonly audioCache = new Map<string, HTMLAudioElement>();
   private queue: Promise<void> = Promise.resolve();
@@ -50,17 +40,11 @@ export class BingoVoicePlayer {
 
   constructor(private readonly callIntervalMs = BINGO_CALL_INTERVAL_MS) {}
 
-  preload(): void {
-    if (typeof Audio === "undefined") return;
-    for (const letter of BINGO_LETTERS) this.getAudio(bingoLetterAudioPath(letter));
-  }
-
   enqueueNumber(number: number): Promise<void> {
-    const letter = getBingoLetter(number);
-    const numberPath = bingoNumberAudioPath(number);
-    const referencePath = bingoReferenceAudioPath(number);
+    const path = bingoCallAudioPath(number);
     const generation = this.generation;
-    if (typeof Audio !== "undefined") this.getAudio(referencePath || numberPath);
+    // Start the fetch now; playback still waits for the call cadence.
+    if (typeof Audio !== "undefined") this.getAudio(path);
     this.queue = this.queue
       .then(async () => {
         if (generation !== this.generation) return;
@@ -68,21 +52,21 @@ export class BingoVoicePlayer {
         if (waitForCadence > 0) await this.wait(waitForCadence, generation);
         if (generation !== this.generation) return;
         this.lastCallStartedAt = Date.now();
-        if (referencePath) {
-          const referencePlayed = await this.playClip(referencePath, generation);
-          if (generation !== this.generation) return;
-          if (referencePlayed) {
-            await this.wait(BETWEEN_CALLS_GAP_MS, generation);
-            return;
-          }
-        }
-        await this.playLetterClip(bingoLetterAudioPath(letter), generation);
-        if (generation !== this.generation) return;
-        await this.wait(LETTER_NUMBER_GAP_MS, generation);
-        if (generation !== this.generation) return;
-        await this.playClip(numberPath, generation);
+        await this.playClipWithRetry(path, generation);
         if (generation !== this.generation) return;
         await this.wait(BETWEEN_CALLS_GAP_MS, generation);
+      })
+      .catch(() => undefined);
+    return this.queue;
+  }
+
+  /** Play the win jingle after any call that is still being announced. */
+  playWin(): Promise<void> {
+    const generation = this.generation;
+    this.queue = this.queue
+      .then(async () => {
+        if (generation !== this.generation) return;
+        await this.playClip(bingoWinAudioPath(), generation);
       })
       .catch(() => undefined);
     return this.queue;
@@ -114,7 +98,7 @@ export class BingoVoicePlayer {
     return audio;
   }
 
-  private async playLetterClip(path: string, generation: number): Promise<boolean> {
+  private async playClipWithRetry(path: string, generation: number): Promise<boolean> {
     const played = await this.playClip(path, generation);
     if (played || generation !== this.generation || typeof Audio === "undefined" || typeof window === "undefined") {
       return played;
@@ -122,7 +106,7 @@ export class BingoVoicePlayer {
 
     // A fresh element forces mobile WebViews to retry transient media/decode failures.
     this.audioCache.delete(path);
-    await this.wait(LETTER_RETRY_DELAY_MS, generation);
+    await this.wait(CLIP_RETRY_DELAY_MS, generation);
     if (generation !== this.generation) return false;
     return this.playClip(path, generation);
   }

@@ -50,7 +50,6 @@ export default function GameBoard() {
   if (audioSessionId.current === 0) audioSessionId.current = ++nextAudioSessionId;
 
   useEffect(() => {
-    voicePlayer.current?.preload();
     return () => {
       voicePlayer.current?.stop();
       previousCalled.current = null;
@@ -215,7 +214,11 @@ export default function GameBoard() {
     const key = `${round.id || roundId}:${winnerId}:${cartelaNumber}`;
     const name = round.winner_name || round.players?.[winnerId]?.name || "Player";
     setWinnerAnnouncement({ key, name, cartelaNumber, payout: Number(round.prize_per_winner || 0), isSelf: winnerId === playerId });
-    if (announcedWinner.current !== key) announcedWinner.current = key;
+    if (announcedWinner.current !== key) {
+      announcedWinner.current = key;
+      // The win jingle comes from the same sounds folder as the calls.
+      if (voice) void voicePlayer.current?.playWin();
+    }
   }, [navigate, playerId, round, roundId, selectionPath, voice]);
 
   useEffect(() => {
