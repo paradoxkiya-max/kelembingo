@@ -179,6 +179,8 @@ assert "setSeconds(remaining)" in selection
 assert "finishSelection(epoch, selectedRef.current, onRetry)" in selection
 assert "selectionIntents" not in selection and "selectionTails" not in selection
 assert "const next = selecting ? [...current, number] : current.filter((item) => item !== number)" in selection
+assert "Insufficient balance. Add funds to your wallet to select this cartela." in selection
+assert "if (selecting && walletRef.current < stake)" in selection
 assert "mergePendingVisual" not in selection and "applyPoolSnapshot" not in selection
 assert "request_id: requestId" in (ROOT / "dashboard-react" / "client" / "src" / "lib" / "gateway.ts").read_text()
 

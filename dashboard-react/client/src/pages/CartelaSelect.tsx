@@ -85,7 +85,11 @@ function requestId() {
 }
 
 function errorMessage(value: unknown) {
-  return value instanceof Error && value.message ? value.message : "The selection update failed. Please try again.";
+  const message = value instanceof Error && value.message ? value.message : "The selection update failed. Please try again.";
+  if (/not enough balance|insufficient balance/i.test(message)) {
+    return "Insufficient balance. Add funds to your wallet to select this cartela.";
+  }
+  return message;
 }
 
 function calcDerash(playerCount: number, pending: PendingMap, stake: number) {
@@ -488,7 +492,10 @@ export default function CartelaSelect() {
     const selecting = !current.includes(number);
     const isOtherTaken = taken.has(number) || otherTaken.has(number);
     if (selecting && (current.length >= MAX_CARTELAS || isOtherTaken)) return;
-    if (selecting && walletRef.current < stake) return;
+    if (selecting && walletRef.current < stake) {
+      setError("Insufficient balance. Add funds to your wallet to select this cartela.");
+      return;
+    }
     const next = selecting ? [...current, number] : current.filter((item) => item !== number);
     const optimisticPending = { ...pendingRef.current, [userId]: next };
     localIntentSeqRef.current += 1;
