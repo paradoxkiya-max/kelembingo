@@ -2,6 +2,12 @@ import type { Cartela } from "@/lib/gateway";
 
 const TOTAL_CARTELAS = 500;
 const GRID_SIZE = 25;
+// Must match game/round_engine.py CARTELA_LAYOUT_VERSION.
+export const CARTELA_LAYOUT_VERSION = 2;
+// B/I/N/G/O column pools for the row-major card layout.
+const COLUMN_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [1, 15], [16, 30], [31, 45], [46, 60], [61, 75],
+];
 const MT_SIZE = 624;
 const MT_PERIOD = 397;
 const MATRIX_A = 0x9908b0df;
@@ -114,14 +120,42 @@ export function normalizeCartelaValues(card: unknown) {
   return values.map(Number).filter((item) => Number.isInteger(item) && item >= 0 && item <= 75).slice(0, GRID_SIZE);
 }
 
+/**
+ * Verify the card really follows the canonical row-major B/I/N/G/O layout.
+ * This is what catches a card generated with a different fill or sample order:
+ * the engine would call numbers that can never complete a line on it.
+ */
+export function layoutMatches(values: number[]) {
+  if (values.length !== GRID_SIZE) return false;
+  const seen = new Set<number>();
+  for (let index = 0; index < GRID_SIZE; index += 1) {
+    const value = values[index];
+    if (index === 12) {
+      if (value !== 0) return false;
+      continue;
+    }
+    const [min, max] = COLUMN_RANGES[index % 5];
+    if (!Number.isInteger(value) || value < min || value > max) return false;
+    if (seen.has(value)) return false;
+    seen.add(value);
+  }
+  return true;
+}
+
 export function isValidCartela(card: unknown, expectedNumber?: number) {
   if (!card || typeof card !== "object") return false;
-  const number = Number((card as { number?: unknown }).number);
+  const record = card as { number?: unknown; layout_ok?: unknown; layout_version?: unknown };
+  const number = Number(record.number);
   const values = normalizeCartelaValues(card);
+  // A server card flagged stale belongs to a retired generator: render the
+  // canonical local card instead of a board the engine will never complete.
+  if (record.layout_ok === false) return false;
+  if (record.layout_version !== undefined && Number(record.layout_version) !== CARTELA_LAYOUT_VERSION) return false;
   return Number.isInteger(number) && number >= 1 && number <= TOTAL_CARTELAS
     && (expectedNumber === undefined || number === expectedNumber)
     && values.length === GRID_SIZE
-    && values[12] === 0;
+    && values[12] === 0
+    && layoutMatches(values);
 }
 
 export function fallbackCartela(number: number): Cartela {

@@ -4,7 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { usePlayer } from "@/contexts/PlayerContext";
 import { playerApi, type Cartela, type Round } from "@/lib/gateway";
 import { walletValue } from "@/lib/format";
-import { cardValues, fallbackCartela } from "@/lib/cartelaFallback";
+import { cardValues, fallbackCartela, isValidCartela } from "@/lib/cartelaFallback";
 import { observeCartelaPool, observeRound } from "@/lib/realtime";
 
 const VALID_STAKES = [10, 20];
@@ -465,7 +465,7 @@ export default function CartelaSelect() {
     if (!selectedNumbers.length) return;
     setCards((previous) => [...previous, ...selectedNumbers.map((number) => fallbackCartela(number))]);
     Promise.all(selectedNumbers.map((number) => playerApi.cartela(number).then((response) => response.cartela).catch(() => null))).then((loaded) => {
-      const valid = loaded.filter((card): card is Cartela => Boolean(card && Number(card.number)));
+      const valid = loaded.filter((card): card is Cartela => Boolean(card && Number(card.number) && isValidCartela(card)));
       if (valid.length) setCards((previous) => [...previous.filter((card) => !valid.some((item) => item.number === card.number)), ...valid]);
     });
   }, [cards, selected]);

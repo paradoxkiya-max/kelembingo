@@ -56,7 +56,7 @@ export async function gatewayFetch<T>(path: string, init: RequestInit = {}): Pro
 export type Player = { id?: string | number; user_id?: string | number; first_name?: string; username?: string; phone?: string; telebirr_name?: string; play_wallet?: number | { value?: number }; bonus_wallet?: number | { value?: number }; wins?: number; total_games?: number; games_played?: number; is_playing?: boolean; active_round_id?: string | null; active_round_ids?: string[]; status?: string };
 export type PublicStats = { active_cartelas: number; games_played: number; winners_today: number };
 export type Round = { id?: string; round_id?: string; status?: string; stake?: number; player_count?: number; derash?: number; called_numbers?: number[]; winners?: string[]; winner_name?: string; winning_cartela?: number; prize_per_winner?: number; created_at?: string | number; completed_at?: string | number; game_started_at?: string | number; next_number_at?: string | number; selection_deadline?: string | number; taken_cartelas?: number[]; pending_selections?: Record<string, number[]>; pending_revision?: number; players?: Record<string, { cartelas?: number[]; name?: string }> };
-export type Cartela = { id?: string; number: number; cartela?: number[]; data?: number[][]; grid?: number[][]; taken?: boolean; status?: string };
+export type Cartela = { id?: string; number: number; cartela?: number[]; data?: number[][]; grid?: number[][]; taken?: boolean; status?: string; layout_version?: number; layout_ok?: boolean; generator_signature?: string };
 export type CartelaSelection = { ok: boolean; play_wallet?: number; selected_cartelas?: number[]; reserved_cartelas?: number[]; pending_revision?: number; taken_cartelas?: number[]; player_count?: number; derash_pool?: number; pending_selections?: Record<string, number[]> };
 export type DepositConfig = { ok?: boolean; error?: string; message?: string; phone?: string; pending_count?: number; pending_limit?: number; minimum_amount?: number; texts?: Record<string, string> };
 export type WithdrawalValidation = { ok?: boolean; error?: string; message?: string; min?: number; max?: number; balance?: number; min_deposit?: number; current_deposit?: number; limit?: number; minutes?: number; hours?: number };
@@ -131,9 +131,11 @@ export const playerApi = {
   round: (roundId: string) => gatewayFetch<{ round: Round }>(`/api/rounds/${encodeURIComponent(roundId)}`),
   cartela: async (number: number) => {
     const cached = cartelaCache.get(number);
-    if (cached) return { cartela: cached };
+    // A card whose layout no longer matches the server generator must never be
+    // served from cache; let the caller fall back to the canonical local card.
+    if (cached && cached.layout_ok !== false) return { cartela: cached };
     const response = await gatewayFetch<{ cartela: Cartela }>(`/api/cartelas/${number}`);
-    if (response.cartela) cartelaCache.set(number, response.cartela);
+    if (response.cartela && response.cartela.layout_ok !== false) cartelaCache.set(number, response.cartela);
     return response;
   },
   cartelas: () => gatewayFetch<{ cartelas: Cartela[]; count: number }>("/api/cartelas"),

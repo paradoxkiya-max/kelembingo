@@ -141,7 +141,7 @@ assert "Phase 1" in round_source
 assert "Phase 2" in round_source
 assert "_SECURE_RANDOM" in round_source
 assert "target_winner" in round_source.split("def _call_number_sync", 1)[1].split("def get_cartela_patterns", 1)[0]
-assert "MAX_SMART_CALLS = GAME_LENGTH_RANGE[1]" in (ROOT / "api" / "admin_api.py").read_text()
+assert "MAX_SMART_CALLS = GAME_LENGTH_RANGE[1] + 2" in (ROOT / "api" / "admin_api.py").read_text()
 assert "target_winner=target_winner" in round_source
 
 # A simultaneous hit must not always go to the earliest joiner when the

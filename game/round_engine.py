@@ -7,6 +7,7 @@ and prize distribution.
 
 import random
 import secrets
+import hashlib
 import os
 import asyncio
 import logging
@@ -28,6 +29,11 @@ logger = logging.getLogger(__name__)
 
 # ─── Constants ───
 TOTAL_CARTELAS = 500
+# Bump this whenever _generate_cartela_flat or get_cartela_patterns changes the
+# meaning of a flat index. Stored master cartelas carry both the version and a
+# generator fingerprint so a stale layout is detected and regenerated instead of
+# silently disagreeing with the client and the winner math.
+CARTELA_LAYOUT_VERSION = 2
 DEFAULT_STAKE = 10
 VALID_STAKES = [10, 20]
 DERASH_RATIO = 0.80             # 80% of pool is paid as Derash
@@ -56,6 +62,47 @@ GAME_LENGTH_RANGE = (15, 30)    # random target: each round ends between 15-30 n
 _CARTELA_CACHE = {}   # Global cache: cartela_number -> flat cartela list
 _PATTERN_CACHE = {}    # Global cache: tuple(flat_cartela) -> list of patterns
 _SECURE_RANDOM = secrets.SystemRandom()  # server-side unpredictable choices
+
+
+def _generate_cartela_flat(seed: int) -> List[int]:
+    """Generate a deterministic 5×5 bingo card as a flat 25-int list.
+
+    Layout contract (shared with dashboard-react/client/src/lib/cartelaFallback.ts):
+      flat[row * 5 + column] -> value for B/I/N/G/O column `column`, row `row`
+      columns are drawn from their own pool: B 1-15, I 16-30, N 31-45,
+      G 46-60, O 61-75, and the center index 12 is the free space (0).
+    Changing the fill order or the sample order changes every card, so it must
+    also bump CARTELA_LAYOUT_VERSION.
+    """
+    rng = random.Random(seed)
+    cols = {
+        'B': rng.sample(range(1, 16), 5),
+        'I': rng.sample(range(16, 31), 5),
+        'N': rng.sample(range(31, 46), 5),
+        'G': rng.sample(range(46, 61), 5),
+        'O': rng.sample(range(61, 76), 5),
+    }
+    flat: List[int] = []
+    for row_idx in range(5):
+        flat.append(cols['B'][row_idx])
+        flat.append(cols['I'][row_idx])
+        # Free center space
+        flat.append(0 if row_idx == 2 else cols['N'][row_idx])
+        flat.append(cols['G'][row_idx])
+        flat.append(cols['O'][row_idx])
+    return flat
+
+
+def _cartela_generator_signature() -> str:
+    """Fingerprint of the generated card layout for the current version."""
+    sample: List[int] = []
+    for seed in (1337, 2674, 4011, 5348):
+        sample.extend(_generate_cartela_flat(seed))
+    digest = hashlib.sha256(repr(sample).encode('utf-8')).hexdigest()[:16]
+    return f"cartela-v{CARTELA_LAYOUT_VERSION}-{digest}"
+
+
+CARTELA_GENERATOR_SIGNATURE = _cartela_generator_signature()
 
 
 def _parse_dt(value):
@@ -104,23 +151,43 @@ class RoundEngine:
     def _generate_single_cartela(self, seed: int) -> List[int]:
         """Generate a deterministic 5×5 bingo card as flat 25-int list.
         Uses seed so the same cartela number always produces the same card."""
-        rng = random.Random(seed)
-        cols = {
-            'B': rng.sample(range(1, 16), 5),
-            'I': rng.sample(range(16, 31), 5),
-            'N': rng.sample(range(31, 46), 5),
-            'G': rng.sample(range(46, 61), 5),
-            'O': rng.sample(range(61, 76), 5),
-        }
-        flat = []
-        for row_idx in range(5):
-            flat.append(cols['B'][row_idx])
-            flat.append(cols['I'][row_idx])
-            # Free center space
-            flat.append(0 if row_idx == 2 else cols['N'][row_idx])
-            flat.append(cols['G'][row_idx])
-            flat.append(cols['O'][row_idx])
-        return flat
+        return _generate_cartela_flat(seed)
+
+    @staticmethod
+    def cartela_layout_current(data: dict) -> bool:
+        """True when a stored master cartela matches the active layout contract."""
+        try:
+            version = int((data or {}).get('layout_version') or 0)
+        except (TypeError, ValueError):
+            version = 0
+        return (
+            version == CARTELA_LAYOUT_VERSION
+            and (data or {}).get('generator_signature') == CARTELA_GENERATOR_SIGNATURE
+        )
+
+    def _invalidate_cartela_caches(self) -> None:
+        """Drop every process-local card/pattern cache after a regeneration."""
+        _CARTELA_CACHE.clear()
+        _PATTERN_CACHE.clear()
+        self._player_cartela_cache.clear()
+
+    def layout_status(self) -> dict:
+        """Report whether the stored master cartelas match the generator."""
+        try:
+            existing = list(self.master_ref.limit(1).get())
+            if not existing:
+                return {'status': 'missing', 'layout_version': CARTELA_LAYOUT_VERSION,
+                        'generator_signature': CARTELA_GENERATOR_SIGNATURE}
+            current = self.cartela_layout_current(existing[0].to_dict())
+            return {
+                'status': 'current' if current else 'stale',
+                'layout_version': CARTELA_LAYOUT_VERSION,
+                'generator_signature': CARTELA_GENERATOR_SIGNATURE,
+            }
+        except Exception as exc:
+            logger.warning(f"Cartela layout status check failed: {exc}")
+            return {'status': 'unknown', 'layout_version': CARTELA_LAYOUT_VERSION,
+                    'generator_signature': CARTELA_GENERATOR_SIGNATURE}
 
     async def generate_all_cartelas(self) -> dict:
         """Generate 500 fixed cartelas in cartelas_master. Idempotent."""
@@ -134,11 +201,32 @@ class RoundEngine:
         t0 = _time.monotonic()
         existing = list(self.master_ref.limit(1).get())
         logger.info(f"[CART-DBG] Existence check took {round(_time.monotonic()-t0, 2)}s, found={len(existing)}")
-        if existing:
+        if existing and self.cartela_layout_current(existing[0].to_dict()):
             t0 = _time.monotonic()
             count = len(list(self.master_ref.get()))
             logger.info(f"[CART-DBG] Cartelas already exist, count={count} (count query took {round(_time.monotonic()-t0, 2)}s)")
-            return {'status': 'already_exists', 'count': count}
+            return {'status': 'already_exists', 'count': count,
+                    'layout_version': CARTELA_LAYOUT_VERSION,
+                    'generator_signature': CARTELA_GENERATOR_SIGNATURE}
+
+        regenerated = bool(existing)
+        if regenerated:
+            # The stored cards were generated with a different fill/sample order.
+            # Keeping them would make the engine validate one card while the app
+            # renders another, so retire the whole set before writing the new one.
+            logger.warning(
+                "[CART-DBG] Stored cartelas do not match layout v%s (%s) — regenerating all %s cards",
+                CARTELA_LAYOUT_VERSION, CARTELA_GENERATOR_SIGNATURE, TOTAL_CARTELAS,
+            )
+            retired = 0
+            for doc in list(self.master_ref.get()):
+                try:
+                    self.master_ref.document(doc.id).delete()
+                    retired += 1
+                except Exception as exc:
+                    logger.error(f"[CART-DBG] Failed to retire cartela {doc.id}: {exc}")
+            self._invalidate_cartela_caches()
+            logger.warning(f"[CART-DBG] Retired {retired} stale cartelas")
 
         logger.info("[CART-DBG] Starting generation of 500 cartelas...")
         batch_size = 100
@@ -153,27 +241,46 @@ class RoundEngine:
                 batch.set(doc_ref, {
                     'number': num,
                     'cartela': cartela,
+                    'layout_version': CARTELA_LAYOUT_VERSION,
+                    'generator_signature': CARTELA_GENERATOR_SIGNATURE,
                     'generated_at': datetime.now(tz=timezone.utc),
                 })
                 generated += 1
             batch.commit()
             logger.info(f"[CART-DBG] Batch {start}-{end-1} committed in {round(_time.monotonic()-t_batch, 2)}s ({generated}/{TOTAL_CARTELAS})")
 
+        self._invalidate_cartela_caches()
         total = round(_time.monotonic() - t_start, 2)
         logger.info(f"[CART-DBG] Generated {generated} cartelas in {total}s")
-        return {'status': 'generated', 'count': generated}
+        return {'status': 'regenerated' if regenerated else 'generated',
+                'count': generated,
+                'layout_version': CARTELA_LAYOUT_VERSION,
+                'generator_signature': CARTELA_GENERATOR_SIGNATURE}
 
     async def get_all_cartelas(self) -> List[dict]:
         """Return all 500 master cartelas."""
         docs = self.master_ref.order_by('number').get()
-        return [{'id': doc.id, **doc.to_dict()} for doc in docs]
+        return [self._cartela_payload(doc.id, doc.to_dict()) for doc in docs]
 
     async def get_cartela(self, number: int) -> Optional[dict]:
         """Get a single cartela by number."""
         doc = self.master_ref.document(str(number)).get()
         if doc.exists:
-            return {'id': doc.id, **doc.to_dict()}
+            return self._cartela_payload(doc.id, doc.to_dict())
         return None
+
+    @staticmethod
+    def _cartela_payload(doc_id: str, data: dict) -> dict:
+        """Add the layout contract the server validated this card against.
+
+        Clients use ``layout_ok`` to reject a card whose numbers came from a
+        different generator instead of silently rendering a card the engine will
+        never complete.
+        """
+        payload = {'id': doc_id, **(data or {})}
+        payload['layout_version'] = CARTELA_LAYOUT_VERSION
+        payload['layout_ok'] = RoundEngine.cartela_layout_current(data)
+        return payload
 
     # ═══════════════════════════════════════════════════════════════
     # Round Lifecycle
@@ -542,6 +649,35 @@ class RoundEngine:
         logger.warning("No usable cartela pattern available for predetermined winner")
         return None
 
+    @staticmethod
+    def _target_winner_reachable(target_winner: dict, player_cartelas: Dict[str, List[dict]]) -> bool:
+        """True when every number of the stored target pattern is on the card."""
+        try:
+            pattern = [int(n) for n in (target_winner or {}).get('pattern', []) or []]
+        except (TypeError, ValueError):
+            return False
+        if not pattern:
+            return True
+        uid = str((target_winner or {}).get('user_id'))
+        entries = player_cartelas.get(uid) or []
+        if not entries:
+            return False
+        wanted = (target_winner or {}).get('cartela_number')
+        entry = None
+        if wanted is not None:
+            try:
+                wanted_int = int(wanted)
+            except (TypeError, ValueError):
+                wanted_int = None
+            if wanted_int is not None:
+                for candidate in entries:
+                    if int(candidate.get('cartela_number', 0)) == wanted_int:
+                        entry = candidate
+                        break
+        entry = entry or entries[0]
+        card_numbers = {int(n) for n in (entry.get('flat') or []) if int(n) != 0}
+        return all(number in card_numbers for number in pattern)
+
     def _pick_target_winner(self, player_cartelas: Dict[str, List[dict]],
                              called_numbers: List[int],
                              players: Dict[str, dict]) -> Optional[dict]:
@@ -607,14 +743,24 @@ class RoundEngine:
         player_cartelas = self.build_player_cartelas(players, cache_key=round_id)
         number = available[0]
         target_winner = data.get('target_winner')
+        target_replaced = False
+        if target_winner and not self._target_winner_reachable(target_winner, player_cartelas):
+            # The stored pattern no longer exists on the player's card (for
+            # example after a cartela regeneration). Chasing it can never
+            # complete a line, so the round would die at the call cap.
+            logger.warning(
+                "[RoundEngine] %s: stored target_winner is unreachable on the "
+                "current cartelas — re-selecting a reachable target", round_id,
+            )
+            target_winner = self._select_predetermined_winner(player_cartelas)
+            target_replaced = True
         if not target_winner:
             target_winner = self._select_predetermined_winner(player_cartelas)
         winning_pattern = set(target_winner.get('pattern', [])) if target_winner else set()
         if winning_pattern:
-            # A five-number line selected at call 30 cannot finish by call 30.
-            # Move the target start earlier when necessary, while preserving
-            # the configured target whenever the remaining call budget allows.
-            latest_safe_target = GAME_LENGTH_RANGE[1] - len(winning_pattern) + 1
+            # Phase 2 needs one call per remaining pattern number, so start it
+            # early enough to leave a spare call before the hard call cap.
+            latest_safe_target = GAME_LENGTH_RANGE[1] - len(winning_pattern)
             game_target = min(game_target, latest_safe_target)
 
         # Phase 1: create broad, credible progress without allowing an early
@@ -698,6 +844,7 @@ class RoundEngine:
             number,
             game_target=game_target,
             target_winner=target_winner,
+            force_target_winner=target_replaced,
         )
         return result.get('number')
 

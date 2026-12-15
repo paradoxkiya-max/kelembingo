@@ -228,6 +228,7 @@ def commit_round_number(
     number,
     game_target=None,
     target_winner=None,
+    force_target_winner=False,
 ):
     """Append one called number exactly once for a round."""
     round_id = str(round_id)
@@ -260,7 +261,7 @@ def commit_round_number(
             updates["next_number_at"] = _next_number_at(data.get("game_started_at"), len(called))
         if data.get("game_target") != game_target and game_target is not None:
             updates["game_target"] = int(game_target)
-        if target_winner is not None and not data.get("target_winner"):
+        if target_winner is not None and (force_target_winner or not data.get("target_winner")):
             updates["target_winner"] = target_winner
         transaction.update(round_ref, updates)
         return {"number": number}
