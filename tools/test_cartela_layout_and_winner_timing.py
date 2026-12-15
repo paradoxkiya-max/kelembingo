@@ -42,6 +42,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     db = MockFirestoreClient()
     engine = RoundEngine(db)
 
+    def assert_family_run_limit(calls):
+        families = [(int(number) - 1) // 15 for number in calls]
+        for index in range(2, len(families)):
+            assert not (
+                families[index] == families[index - 1] == families[index - 2]
+            ), calls
+
+    assert engine._would_exceed_family_run([31, 38], 44) is True
+    assert engine._would_exceed_family_run([31, 50], 38) is False
+    assert engine._family_spacer_budget([31, 32, 33, 34, 35]) == 2
+    assert engine._family_spacer_budget([31, 32, 33, 34]) == 1
+
     # ── 1. Generation writes the layout contract ──
     first = engine._generate_all_cartelas_sync()
     assert first["status"] == "generated", first
@@ -115,6 +127,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             assert isinstance(number, int), (round_id, number)
             data = db.collection("rounds").document(round_id).get().to_dict()
             called = data.get("called_numbers") or []
+            assert_family_run_limit(called)
             cartelas = asyncio.run(asyncio.to_thread(engine.build_player_cartelas, players))
             winners = asyncio.run(asyncio.to_thread(engine.evaluate_winners, cartelas, called))
             if winners:
@@ -198,6 +211,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         assert isinstance(number, int), number
         live = db.collection("rounds").document(empty_pool_round).get().to_dict()
         live_called = live.get("called_numbers") or []
+        assert_family_run_limit(live_called)
         live_cards = asyncio.run(asyncio.to_thread(engine.build_player_cartelas, empty_players))
         if asyncio.run(asyncio.to_thread(engine.evaluate_winners, live_cards, live_called)):
             empty_pool_winner_at = len(live_called)

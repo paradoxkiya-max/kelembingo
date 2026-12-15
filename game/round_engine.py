@@ -848,6 +848,27 @@ class RoundEngine:
         card_numbers = {int(n) for n in (entry.get('flat') or []) if int(n) != 0}
         return all(number in card_numbers for number in pattern)
 
+    @staticmethod
+    def _would_exceed_family_run(called_numbers: List[int], candidate: int, max_run: int = 2) -> bool:
+        """Whether candidate would create more than max_run consecutive B/I/N/G/O calls."""
+        family = (int(candidate) - 1) // 15
+        run = 0
+        for previous in reversed(called_numbers):
+            if (int(previous) - 1) // 15 != family:
+                break
+            run += 1
+        return run >= max_run
+
+    @staticmethod
+    def _family_spacer_budget(pattern: List[int], max_run: int = 2) -> int:
+        """Reserve random separator calls needed for a same-column target pattern."""
+        counts = [0] * 5
+        for number in pattern or []:
+            counts[(int(number) - 1) // 15] += 1
+        dominant = max(counts, default=0)
+        others = len(pattern or []) - dominant
+        return max(0, (dominant + max_run - 1) // max_run - 1 - others)
+
     def _pick_target_winner(self, player_cartelas: Dict[str, List[dict]],
                              called_numbers: List[int],
                              players: Dict[str, dict]) -> Optional[dict]:
@@ -972,9 +993,13 @@ class RoundEngine:
             target_winner = self._select_predetermined_winner(player_cartelas)
         winning_pattern = set(target_winner.get('pattern', [])) if target_winner else set()
         if winning_pattern:
-            # Phase 2 needs one call per remaining pattern number, so start it
-            # early enough to leave a spare call before the hard call cap.
-            latest_safe_target = GAME_LENGTH_RANGE[1] - len(winning_pattern)
+            # Phase 2 may need random separator calls to avoid three same-column
+            # calls in a row. Reserve those, plus one possible separator from
+            # the final Phase 1 streak, before setting the hard call deadline.
+            spacer_budget = self._family_spacer_budget(list(winning_pattern))
+            latest_safe_target = (
+                GAME_LENGTH_RANGE[1] - len(winning_pattern) - spacer_budget - 1
+            )
             game_target = min(game_target, latest_safe_target)
 
         # Phase 1: draw uniformly from safe calls. Do not specially withhold
@@ -985,15 +1010,25 @@ class RoundEngine:
             # cluster around a column (as if the game were predicting a card).
             # We only compute which calls must be held to prevent an early win.
             state = self._phase1_state(player_cartelas, called_set)
+            family_candidates = [
+                candidate for candidate in available
+                if not self._would_exceed_family_run(called, candidate)
+            ]
 
             safe_candidates = []
             if not state['already_complete']:
                 completions = state['completions']
-                safe_candidates = [c for c in available if c not in completions]
+                safe_candidates = [
+                    candidate for candidate in family_candidates
+                    if candidate not in completions
+                ]
 
             target_missing = [n for n in winning_pattern if n not in called_set]
             phase_two_slots = GAME_LENGTH_RANGE[1] - game_target + 1
-            required_before_phase_two = max(0, len(target_missing) - phase_two_slots)
+            required_calls = (
+                len(target_missing) + self._family_spacer_budget(target_missing) + 1
+            )
+            required_before_phase_two = max(0, required_calls - phase_two_slots)
             remaining_phase_one_calls = game_target - next_call_index
             forced_target = required_before_phase_two >= remaining_phase_one_calls
             if forced_target:
@@ -1004,22 +1039,36 @@ class RoundEngine:
             # Select uniformly from eligible calls with the secure RNG. The
             # winner timing constraints still apply, but card-progress scoring
             # no longer biases the visible sequence toward one column.
-            number = _SECURE_RANDOM.choice(candidates or safe_candidates or available or [number])
+            choices = candidates or safe_candidates or family_candidates
+            if not choices:
+                logger.error(
+                    "[RoundEngine] %s: no call satisfies the family-run limit",
+                    round_id,
+                )
+                return None
+            number = _SECURE_RANDOM.choice(choices)
         else:
-            # Phase 2 still completes the selected target, but randomizes the
-            # order of its remaining numbers instead of using a fixed pattern
-            # order (row, column, diagonal, or corners).
+            # Randomize target calls, but insert a safe random-family separator
+            # whenever another target call would create a third same-column call.
             target_missing = [
                 n for n in (target_winner or {}).get('pattern', [])
                 if n not in called_set
             ]
             _SECURE_RANDOM.shuffle(target_missing)
-            picked = target_missing[0] if target_missing else None
+            target_choices = [
+                candidate for candidate in target_missing
+                if not self._would_exceed_family_run(called, candidate)
+            ]
+            picked = target_choices[0] if target_choices else None
             if picked is not None:
                 number = picked
             else:
-                _SECURE_RANDOM.shuffle(available)
-                for candidate in available:
+                family_candidates = [
+                    candidate for candidate in available
+                    if not self._would_exceed_family_run(called, candidate)
+                ]
+                _SECURE_RANDOM.shuffle(family_candidates)
+                for candidate in family_candidates:
                     simulated = called_set | {candidate}
                     if not any(
                         self._has_winner(self._entry_patterns(entry), simulated)
@@ -1028,6 +1077,18 @@ class RoundEngine:
                     ):
                         number = candidate
                         break
+                else:
+                    if family_candidates:
+                        # A real Bingo by this point is still a valid round
+                        # winner; preserve the family-call rule rather than
+                        # emitting a third same-column call.
+                        number = family_candidates[0]
+                    else:
+                        logger.error(
+                            "[RoundEngine] %s: no call satisfies the family-run limit",
+                            round_id,
+                        )
+                        return None
 
         from settlement import commit_round_number
         result = commit_round_number(
