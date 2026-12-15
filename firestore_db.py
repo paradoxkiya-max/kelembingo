@@ -802,6 +802,58 @@ def export_all() -> dict:
         sess.close()
 
 
+def prune_history(operation_days: int = 30, event_days: int = 7, batch: int = 5000) -> dict:
+    """Delete old idempotency records and realtime events in bounded batches.
+
+    Every call, join and payout appends a row to ``operation_records`` and
+    ``system_events``; left alone those tables grow without limit and slow every
+    write down. Idempotency keys older than ``operation_days`` cannot be relevant
+    to a retry any more, and events older than ``event_days`` have already been
+    delivered or been superseded by the snapshot the clients load.
+    """
+    from datetime import timedelta
+
+    deleted = {"operations": 0, "events": 0}
+    targets = (
+        ("operation_records", "operation_key",
+         datetime.utcnow() - timedelta(days=operation_days), "operations"),
+        ("system_events", "id",
+         datetime.utcnow() - timedelta(days=event_days), "events"),
+    )
+    for table, column, cutoff, key in targets:
+        while True:
+            sess = SessionLocal()
+            try:
+                rows = sess.execute(
+                    sqlalchemy.text(
+                        f"SELECT {column} FROM {table} "
+                        f"WHERE created_at < :cutoff LIMIT :batch"
+                    ),
+                    {"cutoff": cutoff, "batch": batch},
+                ).all()
+                if not rows:
+                    break
+                ids = [row[0] for row in rows]
+                placeholders = ", ".join(f":v{i}" for i in range(len(ids)))
+                params = {f"v{i}": value for i, value in enumerate(ids)}
+                removed = sess.execute(
+                    sqlalchemy.text(
+                        f"DELETE FROM {table} WHERE {column} IN ({placeholders})"
+                    ),
+                    params,
+                ).rowcount or 0
+                sess.commit()
+                deleted[key] += removed
+                if len(ids) < batch:
+                    break
+            except Exception:
+                sess.rollback()
+                raise
+            finally:
+                sess.close()
+    return deleted
+
+
 def count_documents() -> int:
     """Total number of stored documents (used to detect an empty DB)."""
     sess = SessionLocal()

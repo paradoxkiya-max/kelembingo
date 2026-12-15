@@ -2,12 +2,15 @@
 # Differences from requirements.txt:
 #   * pg8000 replaces psycopg2-binary (pure Python, no libpq/native build).
 #   * tesseract/gTTS tooling is only used by tools/ scripts, so it is omitted.
-python-dotenv>=1.0.1
-fastapi>=0.115.0
-uvicorn>=0.30.0
-pydantic>=2.10.0
-httpx>=0.27.0
-sqlalchemy>=2.0.0
-pg8000>=1.30.0
-python-telegram-bot>=21.0
-python-socketio>=5.11.0
+#
+# Exact pins: an unpinned deploy means the code that runs tomorrow is not the
+# code that was tested today. Bump these deliberately, one at a time.
+python-dotenv==1.2.4
+fastapi==0.168.1
+uvicorn==0.57.0
+pydantic==2.14.4
+httpx==0.28.1
+sqlalchemy==2.1.10
+pg8000==1.31.8
+python-telegram-bot==22.8
+python-socketio==5.20.0

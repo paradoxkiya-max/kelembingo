@@ -16,16 +16,18 @@ class FakeResponse:
 
 
 captured = {}
-original_request = gateway_client.requests.request
+original_request = gateway_client._request_with_retry
 
 
-def fake_request(method, url, **kwargs):
-    captured.update({"method": method, "url": url, **kwargs})
+def fake_request(method, url, *, json=None, headers=None, timeout=15):
+    captured.update({"method": method, "url": url, "json": json, "headers": headers})
     return FakeResponse()
 
 
 try:
-    gateway_client.requests.request = fake_request
+    # Patch the seam every gateway call actually goes through; patching
+    # requests.request would miss the shared session in _request_with_retry.
+    gateway_client._request_with_retry = fake_request
     client = gateway_client.GatewayClient(
         gateway_url="https://gateway.test",
         api_key="test-key",
@@ -38,7 +40,7 @@ try:
         "createdAt": created_at,
     })
 finally:
-    gateway_client.requests.request = original_request
+    gateway_client._request_with_retry = original_request
 
 assert result == {"ok": True, "deposit_id": "dep-test"}
 assert captured["method"] == "POST"

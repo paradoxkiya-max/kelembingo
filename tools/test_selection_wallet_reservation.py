@@ -10,7 +10,9 @@ sys.path.insert(0, str(ROOT))
 # explicitly keep this isolated regression test in local/mock mode.
 os.environ["RENDER_API_ONLY"] = "false"
 
-with tempfile.TemporaryDirectory() as tmp:
+# Windows keeps an exclusive handle on the SQLite file while the engine's pool
+# is open, so teardown cannot unlink it. The assertions are unaffected.
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     os.environ["DATABASE_URL"] = f"sqlite:///{Path(tmp) / 'selection-reservation.sqlite3'}"
 
     from firestore_db import MockFirestoreClient

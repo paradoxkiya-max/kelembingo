@@ -2,6 +2,7 @@ import os
 import math
 import random
 import asyncio
+import collections
 import logging
 import time
 import socketio
@@ -17,6 +18,7 @@ import json
 import datetime
 import urllib.parse
 from config import db, BOT_TOKEN
+import firestore_db
 from firestore_db import MockFirestoreClient, SessionLocal, SystemEvent, FieldFilter, Increment, ArrayUnion, run_idempotent, engine as db_engine
 from startup_state import is_database_ready
 
@@ -155,7 +157,6 @@ MAX_SMART_CALLS = GAME_LENGTH_RANGE[1] + 2
 # ─── Auth (C1) ───
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "").strip()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
-AUTH_SECRET = os.getenv("ADMIN_AUTH_SECRET", "").strip() or _secrets.token_hex(32)
 INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 AUTH_TOKEN_TTL = int(os.getenv("ADMIN_AUTH_TTL_HOURS", "12")) * 3600
 PROTECTED_DB_COLLECTIONS = {"admins", "system", "settings", "bot_content"}
@@ -183,6 +184,51 @@ def _b64d(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
+_AUTH_SECRET_CACHE: Optional[str] = None
+
+
+def _auth_secret() -> str:
+    """Return the token-signing secret, stable across restarts and instances.
+
+    A fresh random secret per process silently invalidated every admin and
+    player token on each restart, and made a token issued by one instance
+    unusable on another. When ADMIN_AUTH_SECRET is not configured the secret is
+    created once and stored in the database so every process agrees on it.
+    """
+    global _AUTH_SECRET_CACHE
+    if _AUTH_SECRET_CACHE:
+        return _AUTH_SECRET_CACHE
+    configured = os.getenv("ADMIN_AUTH_SECRET", "").strip()
+    if configured:
+        _AUTH_SECRET_CACHE = configured
+        return _AUTH_SECRET_CACHE
+
+    def _bootstrap(transaction):
+        ref = db.collection("system").document("auth_secret")
+        snapshot = transaction.get(ref)
+        data = snapshot.to_dict() if snapshot.exists else {}
+        secret = (data or {}).get("secret")
+        if not secret:
+            secret = _secrets.token_hex(32)
+            transaction.set(ref, {"secret": secret,
+                                  "created_at": datetime.now(tz=timezone.utc)})
+        return {"secret": secret}
+
+    try:
+        result = run_idempotent("auth-secret-bootstrap", "auth_secret", _bootstrap)
+        _AUTH_SECRET_CACHE = str(result["secret"])
+        logger.warning(
+            "[Auth] ADMIN_AUTH_SECRET is not set; using the secret stored in the "
+            "database. Set it explicitly to keep tokens out of the datastore."
+        )
+    except Exception as exc:
+        # Without a shared secret each process signs its own tokens. That is
+        # unpredictable rather than insecure, but it must never pass silently.
+        logger.error(f"[Auth] could not load or create a shared auth secret: {exc}")
+        _AUTH_SECRET_CACHE = _secrets.token_hex(32)
+    return _AUTH_SECRET_CACHE
+
+
 def _create_token(username: str, role: str, display_name: str = "") -> str:
     payload = {
         "u": username,
@@ -191,14 +237,14 @@ def _create_token(username: str, role: str, display_name: str = "") -> str:
         "exp": int(time.time()) + AUTH_TOKEN_TTL,
     }
     body = _b64e(json.dumps(payload).encode())
-    sig = hmac.new(AUTH_SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(_auth_secret().encode(), body.encode(), hashlib.sha256).hexdigest()
     return f"{body}.{sig}"
 
 
 def _verify_token(token: str) -> Optional[dict]:
     try:
         body, sig = token.split(".")
-        expected = hmac.new(AUTH_SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(_auth_secret().encode(), body.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
             return None
         payload = json.loads(_b64d(body))
@@ -374,6 +420,60 @@ def _actor_user_id(request: Request, fallback: int) -> int:
     return fallback
 
 
+# ─── Request throttling ───
+# Per-identity token buckets. Each worker process keeps its own buckets, which
+# is enough to stop one client from monopolising the database row locks that
+# every selection and join needs.
+_RATE_LIMITS = {
+    "select": (30, 10.0),     # card taps: 3 per second sustained
+    "join": (6, 10.0),
+    "claim": (10, 10.0),      # bingo claim checks
+    "auth": (12, 60.0),       # player initData exchange
+}
+_RATE_BUCKETS = {}
+_RATE_BUCKET_LIMIT = 20000
+
+
+def _rate_limit_identity(request: Request) -> str:
+    identity = _auth_any(request)
+    if identity:
+        return f"{identity.get('kind')}:{identity.get('username')}"
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    host = forwarded or (request.client.host if request.client else "unknown")
+    return f"ip:{host}"
+
+
+def _prune_rate_buckets(now: float) -> None:
+    stale = [key for key, events in _RATE_BUCKETS.items()
+             if not events or now - events[-1] > 600]
+    for key in stale:
+        _RATE_BUCKETS.pop(key, None)
+
+
+def enforce_rate_limit(request: Request, bucket: str) -> None:
+    """Reject a client that is hammering a money path. Raises HTTP 429."""
+    limit, window = _RATE_LIMITS[bucket]
+    key = f"{bucket}:{_rate_limit_identity(request)}"
+    now = time.monotonic()
+    events = _RATE_BUCKETS.get(key)
+    if events is None:
+        if len(_RATE_BUCKETS) >= _RATE_BUCKET_LIMIT:
+            _prune_rate_buckets(now)
+        events = collections.deque()
+        _RATE_BUCKETS[key] = events
+    while events and now - events[0] > window:
+        events.popleft()
+    if len(events) >= limit:
+        retry_after = max(1, int(window - (now - events[0])))
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please slow down.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    events.append(now)
+
+
+
 def _upsert_player_user(user: dict) -> dict:
     """Server-side create/refresh of a player's user doc (money fields untouched)."""
     uid = int(user.get("id"))
@@ -469,8 +569,9 @@ async def reconcile_player_state(request: Request):
 
 
 @app.post("/api/player/auth")
-async def player_auth(req: PlayerAuthRequest):
+async def player_auth(req: PlayerAuthRequest, request: Request):
     """Verify Telegram initData and issue a short-lived player token."""
+    enforce_rate_limit(request, "auth")
     user = _verify_telegram_init_data((req.initData or "").strip())
     if not user:
         raise HTTPException(status_code=401, detail="Invalid Telegram session")
@@ -585,6 +686,7 @@ def get_server_time():
 
 # ─── Background game loop state ───
 _active_game_tasks = {}  # round_id -> asyncio.Task
+_last_retention_run = 0.0  # monotonic timestamp of the last prune sweep
 _user_operation_locks = {}  # user_id -> asyncio.Lock for wallet operations in this process
 ROOM_PROTOCOL_ENABLED = os.getenv("ROOM_PROTOCOL_ENABLED", "true").lower() == "true"
 _room_intent_locks = {}  # round_id -> asyncio.Lock
@@ -1145,6 +1247,43 @@ async def start_background_monitor():
                             logger.info(f"[Monitor] Resuming orphaned playing round {rid}")
                             _start_game_loop(rid)
 
+                    # Stall watchdog: a playing round whose next number is long
+                    # overdue means the process that owned it went away (edge
+                    # instance suspended) or its task died. Surface it and pull
+                    # the schedule forward so the round keeps moving.
+                    stalled_now = datetime.now(tz=timezone.utc)
+                    for doc in playing_docs:
+                        data = doc.to_dict() or {}
+                        due = _parse_dt(data.get('next_number_at'))
+                        if due is None:
+                            continue
+                        overdue = (stalled_now - due).total_seconds()
+                        if overdue > 3 * NUMBER_CALL_INTERVAL:
+                            logger.error(
+                                "[Monitor] round %s is stalled: next number was due %.0fs "
+                                "ago (called=%s, players=%s)",
+                                doc.id, overdue,
+                                len(data.get('called_numbers') or []),
+                                data.get('player_count'),
+                            )
+                            await _db(lambda rid=doc.id: db.collection('rounds')
+                                      .document(rid).update({'next_number_at': stalled_now}))
+                            _start_game_loop(doc.id)
+
+                    # Retention: satisfy the idempotency and event tables stay
+                    # bounded. Runs at most every six hours per process.
+                    global _last_retention_run
+                    if time.monotonic() - _last_retention_run > 6 * 3600:
+                        _last_retention_run = time.monotonic()
+                        try:
+                            pruned = await asyncio.to_thread(
+                                firestore_db.prune_history, 30, 7
+                            )
+                            if pruned.get('operations') or pruned.get('events'):
+                                logger.info(f"[Retention] pruned {pruned}")
+                        except Exception as exc:
+                            logger.warning(f"[Retention] prune failed: {exc}")
+
                     # ── Continuous Loop Enforcement ──
                     # Only auto-create idle rounds while the admin allows it.
                     # When disabled, rounds are created on demand by /api/rounds/create
@@ -1280,6 +1419,7 @@ async def create_round(stake: int = FastAPIQuery(default=DEFAULT_STAKE)):
 @app.post("/api/rounds/{round_id}/join")
 async def join_round(round_id: str, req: JoinRoundRequest, request: Request):
     """Player joins a round with chosen cartelas (user verified from player token)."""
+    enforce_rate_limit(request, "join")
     user_id = _actor_user_id(request, req.user_id)
     result = await engine.join_round(
         round_id,
@@ -1444,6 +1584,7 @@ def _mutate_pending_selection_sync(round_id: str, user_id: str, cartela_number: 
 @app.post("/api/rounds/{round_id}/select")
 async def select_cartela(round_id: str, req: SelectRequest, request: Request):
     """Atomically reserve one cartela and its stake for this player."""
+    enforce_rate_limit(request, "select")
     uid_str = str(_actor_user_id(request, req.user_id))
     result = await asyncio.to_thread(_mutate_pending_selection_sync, round_id, uid_str, req.cartela_number, True, req.request_id)
     if 'error' in result:
@@ -1467,6 +1608,7 @@ async def select_cartela(round_id: str, req: SelectRequest, request: Request):
 @app.post("/api/rounds/{round_id}/unselect")
 async def unselect_cartela(round_id: str, req: SelectRequest, request: Request):
     """Atomically release one pending cartela and refund its reservation."""
+    enforce_rate_limit(request, "select")
     uid_str = str(_actor_user_id(request, req.user_id))
     result = await asyncio.to_thread(_mutate_pending_selection_sync, round_id, uid_str, req.cartela_number, False, req.request_id)
     if 'error' in result:
@@ -1553,6 +1695,7 @@ async def call_number(round_id: str, request: Request):
 @app.post("/api/rounds/{round_id}/check-bingo")
 async def check_bingo(round_id: str, req: BingoCheckRequest, request: Request):
     """Check bingo only for the verified player or an admin/internal caller."""
+    enforce_rate_limit(request, "claim")
     user_id = _actor_user_id(request, req.user_id)
     result = await engine.check_bingo(round_id, user_id)
     return result

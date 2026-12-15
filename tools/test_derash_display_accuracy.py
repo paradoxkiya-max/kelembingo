@@ -15,15 +15,18 @@ assert "round.player_count" in game_board
 # The final result must continue to display the server-provided per-winner payout.
 assert "prize_per_winner" in game_board
 
-# Labels must distinguish estimates, the round pool, and the actual winner payout.
-assert "DERASH POOL" in card_select
+# Labels must distinguish the round pool from the actual winner payout.
+# The picker shows the whole round's pool (all cartelas in play, not just this
+# player's cards), the board names it DERASH POOL, and the result screen shows
+# the per-winner PRIZE.
+assert 'label="DERASH"' in card_select
+assert "EST. DERASH" not in card_select
+assert "const totalCartelas = Math.max(0, Number(playerCount) || 0) + pendingCount;" in card_select
+assert "return Math.round(totalCartelas * stake * 0.8 * 100) / 100;" in card_select
+assert "selected.length) * stake" not in card_select
 assert "DERASH POOL" in game_board
 assert "PRIZE PER WINNER" in game_board
 assert "estimated earnings" in profile.lower()
-assert "DERASH POOL" in card_select
-assert "EST. DERASH" not in card_select
-assert "sharedCartelaCount" in card_select and "sharedDerashPool" in card_select
-assert "selected.length) * stake" not in card_select
 assert "roundDerashPool(round)" in game_board
 
 # The display fix must match the authoritative 80% Derash / 20% admin policy.

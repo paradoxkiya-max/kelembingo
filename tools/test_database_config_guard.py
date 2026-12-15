@@ -40,10 +40,15 @@ assert local_ok.stdout.strip().startswith("sqlite:///")
 
 postgres = dict(base)
 postgres["RENDER_API_ONLY"] = "true"
-postgres["DATABASE_URL"] = "postgresql://example.invalid/db"
+# Same driver the deployment builds in wasmer_env.database_url_from_wasmer_env:
+# pg8000 is the pure-Python driver pinned in requirements.txt. A bare
+# postgresql:// URL would resolve to whichever DBAPI happens to be installed on
+# the machine, which makes this check environment-dependent.
+postgres["DATABASE_URL"] = "postgresql+pg8000://example.invalid/db"
 postgres_ok = run(postgres)
-# Connection is not attempted during import; this validates URL acceptance only.
+# The schema bootstrap connection is attempted but caught at import; this
+# validates URL acceptance only.
 assert postgres_ok.returncode == 0, postgres_ok.stderr
-assert postgres_ok.stdout.strip() == "postgresql://example.invalid/db"
+assert postgres_ok.stdout.strip() == "postgresql+pg8000://example.invalid/db"
 
 print("database configuration fail-closed regression check: PASS")

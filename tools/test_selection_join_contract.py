@@ -7,7 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.pop("RENDER_API_ONLY", None)
 
-with tempfile.TemporaryDirectory() as tmp:
+# Windows keeps an exclusive handle on the SQLite file while the engine's pool
+# is open, so teardown cannot unlink it. The assertions are unaffected.
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     os.environ["DATABASE_URL"] = f"sqlite:///{Path(tmp) / 'selection-join.sqlite3'}"
     from firestore_db import MockFirestoreClient
     from settlement import join_round
