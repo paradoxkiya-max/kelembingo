@@ -3,11 +3,9 @@ import { Howl, Howler } from "howler";
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 
-// How long a clip may stay silent or stuck before the queue moves on.
-const STALL_TIMEOUT_MS = 4_000;
-// How many calls may wait behind the one playing. After a long freeze the
-// voice follows recent numbers instead of announcing minutes-old history.
-const MAX_WAITING_CALLS = 3;
+// Give slow mobile-data requests time to load before abandoning a clip.
+const STALL_TIMEOUT_MS = 15_000;
+const PRELOAD_CONCURRENCY = 4;
 // Silent clip: playing it inside a gesture activates the audio context.
 const SILENT_MP3 =
   "data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA//////////////////////////////////////////////////////////////////8AAAA8TEFNRTMuOThyAc0AAAAAAAAAABSAJAJAQgAAgAAAA8AAB+0BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//uQxAAAAANIAAAAAgAAAAA";
@@ -41,7 +39,6 @@ interface QueuedClip {
   kind: ClipKind;
   number?: number;
   generation: number;
-  dropped: boolean;
   resolve: () => void;
 }
 
@@ -51,8 +48,8 @@ interface QueuedClip {
  * Built on Howler like the reference project: the clips are decoded once into
  * memory (preloaded while the player is still choosing cards), the win jingle
  * is ready from the start, and the audio context is unlocked on the first
- * gesture. Calls are played strictly one after another - a clip always ends
- * before the next starts - so nothing overlaps and nothing is skipped.
+ * gesture. Calls play sequentially; the queue does not discard calls that
+ * arrive while a clip is loading or playing.
  */
 export class BingoVoicePlayer {
   private readonly clips = new Map<string, Howl>();
@@ -66,6 +63,7 @@ export class BingoVoicePlayer {
   private generation = 0;
   private unlocked = false;
   private unlocking = false;
+  private preloadTask: Promise<void> | null = null;
 
   constructor() {
     this.winClip = new Howl({
@@ -76,13 +74,23 @@ export class BingoVoicePlayer {
   }
 
   /**
-   * Decode every call clip ahead of time, so a call never spends its
-   * five-second window loading. Idempotent.
+   * Load call clips during selection with bounded network concurrency.
    */
-  preloadAll(): void {
-    for (let number = 1; number <= BINGO_NUMBER_COUNT; number += 1) {
-      this.clipFor(number);
-    }
+  preloadAll(): Promise<void> {
+    if (this.preloadTask) return this.preloadTask;
+    const numbers = Array.from({ length: BINGO_NUMBER_COUNT }, (_, index) => index + 1);
+    let cursor = 0;
+    this.preloadTask = Promise.all(
+      Array.from({ length: PRELOAD_CONCURRENCY }, async () => {
+        while (cursor < numbers.length) {
+          const number = numbers[cursor++];
+          await this.loadClip(this.clipFor(number));
+        }
+      }),
+    ).then(() => undefined).finally(() => {
+      this.preloadTask = null;
+    });
+    return this.preloadTask;
   }
 
   enqueueNumber(number: number): Promise<void> {
@@ -155,7 +163,7 @@ export class BingoVoicePlayer {
     if (!clip) {
       clip = new Howl({
         src: [path],
-        preload: true,
+        preload: false,
         volume: 0.8,
         // A broken file is retried next time instead of staying cached.
         onloaderror: () => this.clips.delete(path),
@@ -165,19 +173,31 @@ export class BingoVoicePlayer {
     return clip;
   }
 
+  private loadClip(sound: Howl): Promise<void> {
+    if (sound.state() === "loaded") return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      let timeout: number;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        sound.off("load", finish);
+        sound.off("loaderror", finish);
+        resolve();
+      };
+      timeout = window.setTimeout(finish, STALL_TIMEOUT_MS);
+      sound.once("load", finish);
+      sound.once("loaderror", finish);
+      sound.load();
+    });
+  }
+
   private enqueue(kind: ClipKind, number?: number): Promise<void> {
     const generation = this.generation;
     if (kind === "call" && number !== undefined) this.clipFor(number);
-    if (kind === "call") {
-      // Bound the backlog: a long freeze must not leave the voice minutes
-      // behind the board. The newest calls are kept.
-      const calls = this.pending.filter((clip) => clip.kind === "call");
-      for (let index = 0; index < calls.length + 1 - MAX_WAITING_CALLS; index += 1) {
-        calls[index].dropped = true;
-      }
-    }
     return new Promise((resolve) => {
-      this.pending.push({ kind, number, generation, dropped: false, resolve });
+      this.pending.push({ kind, number, generation, resolve });
       void this.pump();
     });
   }
@@ -188,7 +208,7 @@ export class BingoVoicePlayer {
     try {
       while (this.pending.length) {
         const clip = this.pending.shift()!;
-        if (clip.dropped || clip.generation !== this.generation) {
+        if (clip.generation !== this.generation) {
           clip.resolve();
           continue;
         }

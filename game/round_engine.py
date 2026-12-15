@@ -1024,11 +1024,15 @@ class RoundEngine:
             else:
                 number = _SECURE_RANDOM.choice(available or [number])
         else:
-            # Phase 2: call the selected winner's remaining pattern numbers.
-            picked = next(
-                (n for n in (target_winner or {}).get('pattern', []) if n not in called_set),
-                None,
-            )
+            # Phase 2 still completes the selected target, but randomizes the
+            # order of its remaining numbers instead of using a fixed pattern
+            # order (row, column, diagonal, or corners).
+            target_missing = [
+                n for n in (target_winner or {}).get('pattern', [])
+                if n not in called_set
+            ]
+            _SECURE_RANDOM.shuffle(target_missing)
+            picked = target_missing[0] if target_missing else None
             if picked is not None:
                 number = picked
             else:

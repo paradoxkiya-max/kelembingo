@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => {
     src: string;
     volumeValue: number;
     private listeners = new Map<string, Set<Listener>>();
+    private loaded = false;
     constructor(public options: { src?: string[]; volume?: number } = {}) {
       this.src = String(options?.src?.[0] ?? "");
       this.volumeValue = options?.volume ?? 1;
@@ -41,6 +42,14 @@ const harness = vi.hoisted(() => {
       }
       if (state.autoEnd) queueMicrotask(() => this.emit("end"));
       return 1;
+    }
+    state() {
+      return this.loaded ? "loaded" : "unloaded";
+    }
+    load() {
+      this.loaded = true;
+      queueMicrotask(() => this.emit("load"));
+      return this;
     }
     stop() {}
     private emit(event: string) {
@@ -108,15 +117,12 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("caps a long burst so the voice cannot fall behind", async () => {
+  it("preserves every call in a burst instead of dropping announcements", async () => {
     const player = new BingoVoicePlayer();
     const numbers = [2, 17, 32, 47, 62];
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
-    // The clip that already started plus the newest three waiting calls.
-    expect(harness.state.played).toEqual(
-      [2, 32, 47, 62].map(bingoCallAudioPath),
-    );
+    expect(harness.state.played).toEqual(numbers.map(bingoCallAudioPath));
     player.stop();
   });
 
@@ -141,10 +147,17 @@ describe("bingo caller voice", () => {
     const first = player.enqueueNumber(2);
     const second = player.enqueueNumber(17);
 
-    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(harness.state.played).toEqual([bingoCallAudioPath(2), bingoCallAudioPath(17)]);
     player.stop();
     await Promise.all([first, second]);
+  });
+
+  it("preloads all caller clips during selection", async () => {
+    const player = new BingoVoicePlayer();
+    await player.preloadAll();
+    expect(harness.FakeHowl.instances.filter((clip) => clip.src.startsWith("/sounds/"))).toHaveLength(76);
+    player.stop();
   });
 
   it("stops the current clip and drops queued calls when disabled", async () => {
