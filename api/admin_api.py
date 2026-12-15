@@ -1463,22 +1463,55 @@ async def reset_cartela_status(request: Request):
     return {"status": "reset"}
 
 
+def _cartelas_etag(number: Optional[int] = None) -> str:
+    """Strong validator for an immutable card payload (changes with the layout)."""
+    name = f"cartela-{int(number)}" if number is not None else "cartelas"
+    return f'"{name}-v{CARTELA_LAYOUT_VERSION}-{CARTELA_GENERATOR_SIGNATURE}"'
+
+
+def _etag_matches(request: Request, etag: str) -> bool:
+    """Honour If-None-Match, including weak validators and '*'."""
+    for candidate in (request.headers.get("if-none-match") or "").split(","):
+        candidate = candidate.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
+
+
 @app.get("/api/cartelas")
-async def get_cartelas():
-    """Get all 500 master cartelas."""
+async def get_cartelas(request: Request):
+    """Get all 500 master cartelas (immutable for a layout version)."""
+    etag = _cartelas_etag()
+    headers = {"ETag": etag, "Cache-Control": "public, max-age=3600"}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
     cartelas = await engine.get_all_cartelas()
-    return {"cartelas": cartelas, "count": len(cartelas), "layout_version": CARTELA_LAYOUT_VERSION}
+    return JSONResponse(
+        {"cartelas": cartelas, "count": len(cartelas), "layout_version": CARTELA_LAYOUT_VERSION},
+        headers=headers,
+    )
 
 
 @app.get("/api/cartelas/{number}")
-async def get_cartela(number: int):
+async def get_cartela(number: int, request: Request):
     """Get a single cartela by number."""
     if number < 1 or number > 500:
         raise HTTPException(status_code=400, detail="Cartela number must be 1-500")
     cartela = await engine.get_cartela(number)
     if not cartela:
         raise HTTPException(status_code=404, detail="Cartela not found")
-    return {"cartela": cartela, "layout_version": CARTELA_LAYOUT_VERSION}
+    etag = _cartelas_etag(number)
+    headers = {"ETag": etag, "Cache-Control": "public, max-age=3600"}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(
+        {"cartela": cartela, "layout_version": CARTELA_LAYOUT_VERSION},
+        headers=headers,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════
