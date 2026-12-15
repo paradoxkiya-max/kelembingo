@@ -7,7 +7,8 @@ admin_api = (ROOT / "api/admin_api.py").read_text(encoding="utf-8")
 gateway_client = (ROOT / "gateway_client.py").read_text(encoding="utf-8")
 user_manager = (ROOT / "handlers/user_manager.py").read_text(encoding="utf-8")
 
-assert "https://kelembingo-ncqv.onrender.com" in frontend_gateway
+assert "VITE_GATEWAY_URL" in frontend_gateway
+assert "https://sela-70902.wasmer.app" in frontend_gateway
 assert "https://kelembingo-frontend-i8yy-9m27.onrender.com" in admin_api
 assert '"/api/player/auth"' in admin_api
 assert "_http_session = requests.Session()" in gateway_client

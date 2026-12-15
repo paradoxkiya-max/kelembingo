@@ -8,7 +8,10 @@ exercises the real engine:
   3. a card's own pattern always wins once its numbers are called,
   4. a full round produces a winner on or before the nominal call cap,
   5. a stored target_winner that is unreachable on the current cards is
-     re-derived instead of chasing numbers that can never complete a line.
+     re-derived instead of chasing numbers that can never complete a line,
+  6. an empty or partial master pool never disables the engine: the canonical
+     generator keeps every card resolvable (the production failure),
+  7. a stake reserved for a selection that never became a join is refunded.
 """
 import asyncio
 import os
@@ -21,10 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.pop("RENDER_API_ONLY", None)
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     os.environ["DATABASE_URL"] = f"sqlite:///{Path(tmp) / 'cartela-layout.sqlite3'}"
 
-    from firestore_db import MockFirestoreClient
+    from firestore_db import MockFirestoreClient, engine as db_engine
     from game import round_engine
     from game.round_engine import (
         RoundEngine,
@@ -154,5 +157,86 @@ with tempfile.TemporaryDirectory() as tmp:
     assert replaced.get("pattern") != [76, 77, 78], replaced
     cartelas = asyncio.run(asyncio.to_thread(engine.build_player_cartelas, players))
     assert engine._target_winner_reachable(replaced, cartelas), replaced
+
+    # ── 6. An empty master pool must not disable the engine ──
+    # This is the live production failure: the pool was emptied, the picker fell
+    # back to client-generated cards, and the engine had nothing to validate, so
+    # no round could ever end with a winner.
+    for doc in list(db.collection("cartelas_master").get()):
+        db.collection("cartelas_master").document(doc.id).delete()
+    engine._invalidate_cartela_caches()
+    assert engine.layout_status()["status"] == "missing", engine.layout_status()
+
+    canonical = asyncio.run(engine.get_cartela(12))
+    assert canonical["cartela"] == round_engine._generate_cartela_flat(12 * 1337), canonical
+    assert canonical["layout_ok"] is True, canonical
+    published = asyncio.run(engine.get_all_cartelas())
+    assert len(published) == 500, len(published)
+
+    empty_pool_round = "layout-empty-pool"
+    empty_players = {
+        str(uid): {
+            "name": f"Player {uid}",
+            "cartelas": [uid, uid + 20],
+            "joined_at": f"2026-01-01T00:00:{uid:02d}+00:00",
+        }
+        for uid in range(1, 5)
+    }
+    db.collection("rounds").document(empty_pool_round).set({
+        "status": "playing",
+        "stake": 10,
+        "players": empty_players,
+        "player_count": len(empty_players),
+        "called_numbers": [],
+        "winners": [],
+        "payout_processed": False,
+        "game_target": 20,
+    })
+    empty_pool_winner_at = None
+    for _ in range(GAME_LENGTH_RANGE[1] + 5):
+        number = asyncio.run(engine.call_number(empty_pool_round))
+        assert isinstance(number, int), number
+        live = db.collection("rounds").document(empty_pool_round).get().to_dict()
+        live_called = live.get("called_numbers") or []
+        live_cards = asyncio.run(asyncio.to_thread(engine.build_player_cartelas, empty_players))
+        if asyncio.run(asyncio.to_thread(engine.evaluate_winners, live_cards, live_called)):
+            empty_pool_winner_at = len(live_called)
+            break
+    assert empty_pool_winner_at is not None, "empty master pool produced no winner"
+    assert empty_pool_winner_at <= GAME_LENGTH_RANGE[1], empty_pool_winner_at
+
+    # A partial set is repaired in place, never emptied.
+    refreshed = engine._generate_all_cartelas_sync()
+    assert refreshed["count"] == 500, refreshed
+    db.collection("cartelas_master").document("250").delete()
+    assert engine.layout_status()["status"] == "stale"
+    repaired = engine._generate_all_cartelas_sync()
+    assert repaired["status"] == "regenerated", repaired
+    assert len(list(db.collection("cartelas_master").get())) == 500, "repair emptied the pool"
+    assert engine.layout_status()["status"] == "current"
+
+    # ── 7. Reserved stake for a selection that never joined is refunded ──
+    from settlement import release_orphan_reservations
+
+    db.collection("users").document("refund-1").set({"play_wallet": 10.0})
+    db.collection("rounds").document("layout-orphan").set({
+        "status": "playing",
+        "stake": 10,
+        "players": {},
+        "player_count": 1,
+        "pending_reservations": {"refund-1": [5]},
+        "called_numbers": [],
+    })
+    released = release_orphan_reservations(db, "layout-orphan")
+    assert released.get("ok") is True, released
+    refunded_user = db.collection("users").document("refund-1").get().to_dict()
+    assert refunded_user["play_wallet"] == 20.0, refunded_user
+    cleared = db.collection("rounds").document("layout-orphan").get().to_dict()
+    assert cleared["pending_reservations"]["refund-1"] == [], cleared
+    # Retrying must never credit the same reservation twice.
+    release_orphan_reservations(db, "layout-orphan")
+    assert db.collection("users").document("refund-1").get().to_dict()["play_wallet"] == 20.0
+
+    db_engine.dispose()
 
 print("cartela layout + winner timing regression check: PASS")

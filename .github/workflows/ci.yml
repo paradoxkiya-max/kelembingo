@@ -2,9 +2,9 @@ name: Validate
 
 on:
   push:
-    branches: [main]
+    branches: [main, wasmer-edge]
   pull_request:
-    branches: [main]
+    branches: [main, wasmer-edge]
 
 permissions:
   contents: read

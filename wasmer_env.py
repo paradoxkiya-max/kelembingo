@@ -35,15 +35,22 @@ def database_url_from_wasmer_env() -> str:
 def configure() -> None:
     """Populate DATABASE_URL and apply safe stateless defaults for Wasmer Edge."""
     url = database_url_from_wasmer_env()
-    if url:
-        os.environ["DATABASE_URL"] = url
+    if not url:
+        return
+    os.environ["DATABASE_URL"] = url
 
-        # Never fall back to SQLite when running on a managed database.
-        os.environ.setdefault("RENDER_API_ONLY", "true")
+    # Local development and the test-suite deliberately use SQLite. Applying the
+    # managed-database defaults to a sqlite URL makes firestore_db reject it and
+    # forces the game engine off in local runs, so only managed URLs opt in.
+    if url.startswith("sqlite"):
+        return
 
-        # The in-memory game loop/task map is per-instance. On stateless Edge
-        # instances it must be driven by an external worker, not the gateway.
-        os.environ.setdefault("GAME_ENGINE_ENABLED", "false")
+    # Never fall back to SQLite when running on a managed database.
+    os.environ.setdefault("RENDER_API_ONLY", "true")
+
+    # The in-memory game loop/task map is per-instance. On stateless Edge
+    # instances it must be driven by an external worker, not the gateway.
+    os.environ.setdefault("GAME_ENGINE_ENABLED", "false")
 
 
 configure()

@@ -578,6 +578,82 @@ def refund_no_winner(db, round_id, players=None, stake=0, idempotency_key=None):
     )
 
 
+def release_orphan_reservations(db, round_id, idempotency_key=None):
+    """Return stakes reserved for selections that never became a join.
+
+    Selecting a card debits ``play_wallet`` immediately and records the card in
+    ``pending_reservations``. Joining only charges cards that were not already
+    reserved. When the selection window closes, any reservation still left over
+    belongs to a player who did not get into the round — without this refund the
+    stake would stay deducted for a game they never played.
+    """
+    round_id = str(round_id)
+    request_key = str(idempotency_key or f"round-release-orphans:{round_id}")
+    try:
+        snapshot = db.collection("rounds").document(round_id).get()
+        snapshot_data = snapshot.to_dict() if snapshot.exists else {}
+    except Exception:
+        snapshot_data = {}
+    reserved_users = list((snapshot_data.get("pending_reservations") or {}).keys())
+    lock_keys = [f"round:{round_id}"] + [f"user:{uid}" for uid in reserved_users]
+
+    def _apply(transaction):
+        round_ref = db.collection("rounds").document(round_id)
+        round_doc = transaction.get(round_ref)
+        if not round_doc.exists:
+            return {"ok": False, "error": "round_not_found", "refunded": 0.0, "users": []}
+        data = round_doc.to_dict() or {}
+        reservations = data.get("pending_reservations") or {}
+        if not isinstance(reservations, dict) or not reservations:
+            return {"ok": True, "refunded": 0.0, "users": []}
+        try:
+            stake = float(data.get("stake", 0) or 0)
+        except (TypeError, ValueError):
+            stake = 0.0
+        if not math.isfinite(stake) or stake <= 0:
+            return {"ok": True, "refunded": 0.0, "users": []}
+
+        now = datetime.now(tz=timezone.utc)
+        total = 0.0
+        refunded_users = []
+        cleared = {}
+        for uid_str, numbers in reservations.items():
+            uid = str(uid_str)
+            try:
+                count = len([n for n in (numbers or []) if str(n).isdigit()])
+            except TypeError:
+                count = 0
+            cleared[uid] = []
+            if count <= 0:
+                continue
+            user_ref = db.collection("users").document(uid)
+            user_doc = transaction.get(user_ref)
+            if not user_doc.exists:
+                continue
+            amount = stake * count
+            user_data = user_doc.to_dict() or {}
+            transaction.update(user_ref, {
+                "play_wallet": round(float(user_data.get("play_wallet", 0) or 0) + amount, 2),
+                "updated_at": now,
+            })
+            total += amount
+            refunded_users.append(uid)
+
+        transaction.update(round_ref, {"pending_reservations": cleared})
+        return {
+            "ok": True,
+            "refunded": round(total, 2),
+            "users": refunded_users,
+        }
+
+    return firestore_db.run_idempotent(
+        request_key,
+        "round_release_orphan_reservations",
+        _apply,
+        lock_keys=lock_keys,
+    )
+
+
 def create_withdrawal(db, withdrawal_data, idempotency_key=None):
     """Create and debit one withdrawal atomically on the authoritative backend."""
     if hasattr(db, "create_withdrawal"):

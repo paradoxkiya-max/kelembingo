@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 # ─── Constants ───
 TOTAL_CARTELAS = 500
+GRID_SIZE = 25                   # 5×5 flat card contract (row-major)
 # Bump this whenever _generate_cartela_flat or get_cartela_patterns changes the
 # meaning of a flat index. Stored master cartelas carry both the version and a
 # generator fingerprint so a stale layout is detected and regenerated instead of
@@ -172,63 +173,129 @@ class RoundEngine:
         self._player_cartela_cache.clear()
 
     def layout_status(self) -> dict:
-        """Report whether the stored master cartelas match the generator."""
+        """Report whether the whole stored master set matches the generator.
+
+        The whole set is inspected, not just the first document: a partially
+        written or mixed generation must count as stale, otherwise the engine can
+        validate a card the app never renders.
+        """
+        base = {'layout_version': CARTELA_LAYOUT_VERSION,
+                'generator_signature': CARTELA_GENERATOR_SIGNATURE}
         try:
-            existing = list(self.master_ref.limit(1).get())
-            if not existing:
-                return {'status': 'missing', 'layout_version': CARTELA_LAYOUT_VERSION,
-                        'generator_signature': CARTELA_GENERATOR_SIGNATURE}
-            current = self.cartela_layout_current(existing[0].to_dict())
-            return {
-                'status': 'current' if current else 'stale',
-                'layout_version': CARTELA_LAYOUT_VERSION,
-                'generator_signature': CARTELA_GENERATOR_SIGNATURE,
-            }
+            docs = list(self.master_ref.get())
         except Exception as exc:
             logger.warning(f"Cartela layout status check failed: {exc}")
-            return {'status': 'unknown', 'layout_version': CARTELA_LAYOUT_VERSION,
-                    'generator_signature': CARTELA_GENERATOR_SIGNATURE}
+            return {**base, 'status': 'unknown', 'count': 0, 'current': 0}
+        total = len(docs)
+        current = sum(1 for doc in docs if self.cartela_layout_current(doc.to_dict()))
+        if total == 0:
+            status = 'missing'
+        elif total == TOTAL_CARTELAS and current == total:
+            status = 'current'
+        else:
+            status = 'stale'
+        return {**base, 'status': status, 'count': total, 'current': current}
+
+    def cartelas_ready(self) -> bool:
+        """True when every card needed by the engine exists and is current."""
+        return self.layout_status().get('status') == 'current'
+
+    def _card_flat(self, cartela_number) -> List[int]:
+        """Resolve a card number to its canonical flat layout.
+
+        Stored master cartelas are a materialized copy of the deterministic
+        generator. When a document is missing or was written by a retired
+        layout, the generator is authoritative — the exact card the client
+        renders as its fallback. That keeps the engine able to validate winners
+        even while the master pool is empty or being rebuilt.
+        """
+        try:
+            number = int(cartela_number)
+        except (TypeError, ValueError):
+            return []
+        if number < 1 or number > TOTAL_CARTELAS:
+            return []
+        key = str(number)
+        cached = _CARTELA_CACHE.get(key)
+        if cached is not None:
+            return cached
+        try:
+            doc = self.master_ref.document(key).get()
+        except Exception as exc:
+            logger.warning(f"[RoundEngine] cartela {key} lookup failed: {exc}")
+            doc = None
+        if doc is not None and doc.exists:
+            data = doc.to_dict() or {}
+            flat = data.get('cartela') or []
+            if self.cartela_layout_current(data) and len(flat) == GRID_SIZE:
+                _CARTELA_CACHE[key] = flat
+                return flat
+            logger.warning(
+                "[RoundEngine] cartela %s is not on layout v%s — using the canonical card",
+                key, CARTELA_LAYOUT_VERSION,
+            )
+        flat = _generate_cartela_flat(number * 1337)
+        _CARTELA_CACHE[key] = flat
+        return flat
+
+    def _retire_cartela_documents(self, doc_ids) -> int:
+        """Delete documents that are not part of the canonical 1..500 set."""
+        removed = 0
+        for doc_id in doc_ids:
+            try:
+                self.master_ref.document(str(doc_id)).delete()
+                removed += 1
+            except Exception as exc:
+                logger.error(f"[CART-DBG] Failed to retire cartela {doc_id}: {exc}")
+        return removed
 
     async def generate_all_cartelas(self) -> dict:
         """Generate 500 fixed cartelas in cartelas_master. Idempotent."""
         return await asyncio.to_thread(self._generate_all_cartelas_sync)
 
     def _generate_all_cartelas_sync(self) -> dict:
+        """Materialize the 500 master cartelas without ever emptying the set.
+
+        Cards are deterministic, so overwriting the documents in place is
+        enough. The earlier implementation deleted every stored card before
+        writing the new ones; when the process was suspended mid-migration the
+        collection was left empty and the engine could no longer pick a winning
+        pattern at all. Overwriting keeps a usable card set at every instant.
+        """
         import threading, time as _time
         t_start = _time.monotonic()
         logger.info(f"[CART-DBG] _sync ENTERED thread={threading.current_thread().name}")
-        logger.info("[CART-DBG] Checking for existing cartelas...")
-        t0 = _time.monotonic()
-        existing = list(self.master_ref.limit(1).get())
-        logger.info(f"[CART-DBG] Existence check took {round(_time.monotonic()-t0, 2)}s, found={len(existing)}")
-        if existing and self.cartela_layout_current(existing[0].to_dict()):
-            t0 = _time.monotonic()
-            count = len(list(self.master_ref.get()))
-            logger.info(f"[CART-DBG] Cartelas already exist, count={count} (count query took {round(_time.monotonic()-t0, 2)}s)")
-            return {'status': 'already_exists', 'count': count,
+
+        expected_ids = {str(number) for number in range(1, TOTAL_CARTELAS + 1)}
+        existing_docs = list(self.master_ref.get())
+        current_ids = {
+            doc.id for doc in existing_docs
+            if self.cartela_layout_current(doc.to_dict())
+        }
+        logger.info(
+            "[CART-DBG] Found %s stored cartelas, %s on layout v%s",
+            len(existing_docs), len(current_ids), CARTELA_LAYOUT_VERSION,
+        )
+
+        # Drop generation leftovers, duplicates or out-of-range documents, but
+        # only after the canonical ids are already present and current.
+        if current_ids >= expected_ids:
+            retired = self._retire_cartela_documents(
+                [doc.id for doc in existing_docs if doc.id not in expected_ids]
+            )
+            if retired:
+                self._invalidate_cartela_caches()
+            return {'status': 'already_exists', 'count': len(expected_ids),
                     'layout_version': CARTELA_LAYOUT_VERSION,
                     'generator_signature': CARTELA_GENERATOR_SIGNATURE}
 
-        regenerated = bool(existing)
-        if regenerated:
-            # The stored cards were generated with a different fill/sample order.
-            # Keeping them would make the engine validate one card while the app
-            # renders another, so retire the whole set before writing the new one.
-            logger.warning(
-                "[CART-DBG] Stored cartelas do not match layout v%s (%s) — regenerating all %s cards",
-                CARTELA_LAYOUT_VERSION, CARTELA_GENERATOR_SIGNATURE, TOTAL_CARTELAS,
-            )
-            retired = 0
-            for doc in list(self.master_ref.get()):
-                try:
-                    self.master_ref.document(doc.id).delete()
-                    retired += 1
-                except Exception as exc:
-                    logger.error(f"[CART-DBG] Failed to retire cartela {doc.id}: {exc}")
-            self._invalidate_cartela_caches()
-            logger.warning(f"[CART-DBG] Retired {retired} stale cartelas")
+        status = 'regenerated' if existing_docs else 'generated'
+        logger.warning(
+            "[CART-DBG] Materializing %s cartelas (layout v%s %s); %s of them already current",
+            TOTAL_CARTELAS, CARTELA_LAYOUT_VERSION, CARTELA_GENERATOR_SIGNATURE,
+            len(current_ids),
+        )
 
-        logger.info("[CART-DBG] Starting generation of 500 cartelas...")
         batch_size = 100
         generated = 0
         for start in range(1, TOTAL_CARTELAS + 1, batch_size):
@@ -236,11 +303,10 @@ class RoundEngine:
             batch = self.db.batch(skip_events=True)
             end = min(start + batch_size, TOTAL_CARTELAS + 1)
             for num in range(start, end):
-                cartela = self._generate_single_cartela(num * 1337)
                 doc_ref = self.master_ref.document(str(num))
                 batch.set(doc_ref, {
                     'number': num,
-                    'cartela': cartela,
+                    'cartela': _generate_cartela_flat(num * 1337),
                     'layout_version': CARTELA_LAYOUT_VERSION,
                     'generator_signature': CARTELA_GENERATOR_SIGNATURE,
                     'generated_at': datetime.now(tz=timezone.utc),
@@ -249,25 +315,74 @@ class RoundEngine:
             batch.commit()
             logger.info(f"[CART-DBG] Batch {start}-{end-1} committed in {round(_time.monotonic()-t_batch, 2)}s ({generated}/{TOTAL_CARTELAS})")
 
+        retired = self._retire_cartela_documents(
+            [doc.id for doc in existing_docs if doc.id not in expected_ids]
+        )
         self._invalidate_cartela_caches()
         total = round(_time.monotonic() - t_start, 2)
-        logger.info(f"[CART-DBG] Generated {generated} cartelas in {total}s")
-        return {'status': 'regenerated' if regenerated else 'generated',
-                'count': generated,
+        logger.info(f"[CART-DBG] Materialized {generated} cartelas in {total}s")
+        return {'status': status,
+                'count': len(expected_ids),
+                'retired': retired,
                 'layout_version': CARTELA_LAYOUT_VERSION,
                 'generator_signature': CARTELA_GENERATOR_SIGNATURE}
 
     async def get_all_cartelas(self) -> List[dict]:
-        """Return all 500 master cartelas."""
-        docs = self.master_ref.order_by('number').get()
-        return [self._cartela_payload(doc.id, doc.to_dict()) for doc in docs]
+        """Return a complete 1..500 card set, materialized or canonical.
+
+        The picker must never be emptier than the engine's view of the pool. If
+        the master collection was never generated (or is mid-rebuild), the
+        canonical generator fills the gaps with the same cards a round would use.
+        """
+        docs = list(self.master_ref.get())
+        stored = {}
+        for doc in docs:
+            data = doc.to_dict() or {}
+            try:
+                number = int(data.get('number') or doc.id)
+            except (TypeError, ValueError):
+                continue
+            stored[number] = (doc.id, data)
+        cartelas = []
+        for number in range(1, TOTAL_CARTELAS + 1):
+            entry = stored.get(number)
+            if entry and self.cartela_layout_current(entry[1]):
+                cartelas.append(self._cartela_payload(entry[0], entry[1]))
+            else:
+                cartelas.append(self._canonical_payload(number))
+        return cartelas
 
     async def get_cartela(self, number: int) -> Optional[dict]:
-        """Get a single cartela by number."""
+        """Get a single cartela by number, falling back to the canonical card."""
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            return None
+        if number < 1 or number > TOTAL_CARTELAS:
+            return None
         doc = self.master_ref.document(str(number)).get()
         if doc.exists:
-            return self._cartela_payload(doc.id, doc.to_dict())
-        return None
+            data = doc.to_dict() or {}
+            if self.cartela_layout_current(data):
+                return self._cartela_payload(doc.id, data)
+            logger.warning(
+                "[RoundEngine] serving canonical cartela %s (stored copy is not on layout v%s)",
+                number, CARTELA_LAYOUT_VERSION,
+            )
+        return self._canonical_payload(number)
+
+    @staticmethod
+    def _canonical_payload(number: int) -> dict:
+        """The generator card for a number, in the same shape as a stored one."""
+        return {
+            'id': str(number),
+            'number': int(number),
+            'cartela': _generate_cartela_flat(int(number) * 1337),
+            'layout_version': CARTELA_LAYOUT_VERSION,
+            'generator_signature': CARTELA_GENERATOR_SIGNATURE,
+            'layout_ok': True,
+            'canonical': True,
+        }
 
     @staticmethod
     def _cartela_payload(doc_id: str, data: dict) -> dict:
@@ -433,6 +548,19 @@ class RoundEngine:
         if data['status'] != 'selecting':
             return {'error': 'Round already started or completed'}
 
+        # A round must have a usable card pool and no stake may stay reserved
+        # for a selection that never became a join.
+        try:
+            if not self.cartelas_ready():
+                await asyncio.to_thread(self._generate_all_cartelas_sync)
+        except Exception as exc:
+            logger.error(f"[RoundEngine] cartela repair before start failed: {exc}")
+        try:
+            from settlement import release_orphan_reservations
+            await asyncio.to_thread(release_orphan_reservations, self.db, round_id)
+        except Exception as exc:
+            logger.error(f"[RoundEngine] reservation release before start failed: {exc}")
+
         player_count = data.get('player_count', 0)
         round_stake = data.get('stake', DEFAULT_STAKE)
         total_pool = player_count * round_stake
@@ -446,6 +574,7 @@ class RoundEngine:
             'game_started_at': now,
             'derash': derash,
             'next_number_at': now + timedelta(seconds=NUMBER_CALL_INTERVAL),
+            'pending_selections': {},
         })
 
         return {'status': 'playing', 'player_count': player_count, 'derash': derash, 'game_target': game_target}
@@ -474,32 +603,23 @@ class RoundEngine:
             cached = self._player_cartela_cache.get(str(cache_key))
             if cached and cached[0] == signature:
                 return cached[1]
-        if not _CARTELA_CACHE:
-            try:
-                docs = self.master_ref.get()
-                for doc in docs:
-                    _CARTELA_CACHE[doc.id] = doc.to_dict().get('cartela', [])
-            except Exception:
-                pass
 
         player_cartelas = {}
         for uid_str, p_info in (players or {}).items():
-            player_cartelas[uid_str] = []
-            for cnum in p_info.get('cartelas', []):
-                ctype = str(cnum)
-                flat = _CARTELA_CACHE.get(ctype)
-                if flat is None:
-                    cdoc = self.master_ref.document(ctype).get()
-                    if not cdoc.exists:
-                        continue
-                    flat = cdoc.to_dict().get('cartela', [])
-                    _CARTELA_CACHE[ctype] = flat
-                patterns = self.get_cartela_patterns(flat)
-                player_cartelas[uid_str].append({
+            entries = []
+            for cnum in (p_info or {}).get('cartelas', []):
+                # _card_flat returns the stored card when it is current and the
+                # canonical generator card otherwise, so an empty or partially
+                # migrated master pool never removes a player's line from play.
+                flat = self._card_flat(cnum)
+                if not flat:
+                    continue
+                entries.append({
                     'cartela_number': int(cnum),
                     'flat': flat,
-                    'patterns': patterns,
+                    'patterns': self.get_cartela_patterns(flat),
                 })
+            player_cartelas[uid_str] = entries
         if cache_key:
             self._player_cartela_cache[str(cache_key)] = (signature, player_cartelas)
             while len(self._player_cartela_cache) > 32:
@@ -890,10 +1010,9 @@ class RoundEngine:
         winning_cartelas = []
 
         for cartela_num in player_info.get('cartelas', []):
-            cartela_doc = self.master_ref.document(str(cartela_num)).get()
-            if not cartela_doc.exists:
+            flat = self._card_flat(cartela_num)
+            if not flat:
                 continue
-            flat = cartela_doc.to_dict().get('cartela', [])
             if self.check_bingo_for_cartela(flat, called):
                 winning_cartelas.append(cartela_num)
 
@@ -909,10 +1028,9 @@ class RoundEngine:
         called_set = set(called_numbers or [])
         winning = []
         for cartela_num in player_info.get('cartelas', []) or []:
-            cartela_doc = self.master_ref.document(str(cartela_num)).get()
-            if not cartela_doc.exists:
+            flat = self._card_flat(cartela_num)
+            if not flat:
                 continue
-            flat = cartela_doc.to_dict().get('cartela', [])
             if any(all(n in called_set for n in pattern)
                    for pattern in self.get_cartela_patterns(flat)):
                 winning.append(int(cartela_num))
