@@ -9,7 +9,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 
 from telegram import (
-    Update, KeyboardButton,
+    Update, KeyboardButton, CopyTextButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo,
 )
@@ -34,17 +34,96 @@ logger = logging.getLogger(__name__)
 
 
 def _payment_text(source, key, database=None, **kwargs):
-    """Return payment-flow copy in Amharic for users whose Telegram locale is Amharic."""
+    """Return payment-flow copy in the user's saved language."""
     user = getattr(source, "effective_user", None) or getattr(source, "from_user", None)
-    language_code = str(getattr(user, "language_code", "") or "").lower()
-    language = "am" if language_code.startswith("am") else "en"
+    language = _user_language(source, user)
     return get_bot_text(key, database if database is not None else db, language=language, **kwargs)
+
+
+LANGUAGES = {
+    "en": "🇬🇧 English", "am": "🇪🇹 አማርኛ", "om": "🇪🇹 Afaan Oromoo",
+    "so": "🇪🇹 Soomaali", "ti": "🇪🇹 ትግርኛ",
+}
+HISTORY_LABELS = {
+    "en": {"won": "Won", "lost": "Lost", "stake": "Stake", "derash": "Derash", "wins": "wins"},
+    "am": {"won": "አሸነፈ", "lost": "ተሸነፈ", "stake": "ውርርድ", "derash": "ድራሽ", "wins": "ድሎች"},
+    "om": {"won": "Mo'ate", "lost": "Mo'ame", "stake": "Qooddii", "derash": "Derash", "wins": "mo'annoowwan"},
+    "so": {"won": "Wuu guuleystay", "lost": "Wuu guuldarray", "stake": "Lacagta", "derash": "Derash", "wins": "guulo"},
+    "ti": {"won": "ሰዓረ", "lost": "ተሳዕረ", "stake": "ውርርድ", "derash": "ድራሽ", "wins": "ዓወታት"},
+}
+ACTION_LABELS = {
+    "en": {"contact": "📱 Share Contact", "join": "✅ Join @akibingo", "verify": "🔄 Verify Subscription", "why": "❓ Why?", "back": "⬅️ Back", "confirm": "✅ Confirm", "cancel": "❌ Cancel", "wait": "⏳ Please wait…", "convert": "✅ Convert {coins} coins → {etb} ETB"},
+    "am": {"contact": "📱 እውቂያ አጋራ", "join": "✅ @akibingo ይቀላቀሉ", "verify": "🔄 አባልነት ያረጋግጡ", "why": "❓ ለምን?", "back": "⬅️ ተመለስ", "confirm": "✅ አረጋግጥ", "cancel": "❌ ሰርዝ", "wait": "⏳ እባክዎ ይጠብቁ…", "convert": "✅ {coins} ሳንቲም ወደ {etb} ETB ቀይር"},
+    "om": {"contact": "📱 Quunnamtii qoodi", "join": "✅ @akibingoo irratti makami", "verify": "🔄 Miseensummaa mirkaneessi", "why": "❓ Maaliif?", "back": "⬅️ Duub-deebi'i", "confirm": "✅ Mirkaneessi", "cancel": "❌ Haqi", "wait": "⏳ Maaloo eegi…", "convert": "✅ Saantima {coins} gara {etb} ETB jijjiiri"},
+    "so": {"contact": "📱 La wadaag xiriirka", "join": "✅ Ku biir @akibingoo", "verify": "🔄 Xaqiiji xubinnimada", "why": "❓ Sabab?", "back": "⬅️ Dib u noqo", "confirm": "✅ Xaqiiji", "cancel": "❌ Jooji", "wait": "⏳ Fadlan sug…", "convert": "✅ Beddel {coins} qadaadiic → {etb} ETB"},
+    "ti": {"contact": "📱 ርክብ ኣካፍል", "join": "✅ ናብ @akibingoo ተጸንበር", "verify": "🔄 ኣባልነት ኣረጋግጽ", "why": "❓ ስለምንታይ?", "back": "⬅️ ተመለስ", "confirm": "✅ ኣረጋግጽ", "cancel": "❌ ሰርዝ", "wait": "⏳ በጃኻ ተጸበ…", "convert": "✅ {coins} ሳንቲም ናብ {etb} ETB ቀይር"},
+}
+
+
+def _action_label(key, language="en", **values):
+    template = ACTION_LABELS.get(language, ACTION_LABELS["en"]).get(key, ACTION_LABELS["en"][key])
+    return template.format(**values)
+
+
+_LANGUAGE_CACHE = {}
+
+MENU_LABELS = {
+    "en": ["Play 🎮", "Register 📝", "Check Balance 💵", "Deposit 💵", "Contact Support ☎️", "Instruction 📖", "Transfer 🎁", "Withdraw 🤑", "Invite 🔗", "Convert Bonus 💸", "🚀 Play Now", "🌐 Language"],
+    "am": ["ተጫወት 🎮", "ተመዝገብ 📝", "ቀሪ ሂሳብ 💵", "ገቢ አድርግ 💵", "ድጋፍ ☎️", "መመሪያ 📖", "አስተላልፍ 🎁", "አውጣ 🤑", "ጋብዝ 🔗", "ቦነስ ቀይር 💸", "🚀 አሁን ተጫወት", "🌐 ቋንቋ"],
+    "om": ["Taphadhu 🎮", "Galmaa'i 📝", "Baay'ina maallaqaa 💵", "Maallaqa galchi 💵", "Deeggarsa ☎️", "Qajeelfama 📖", "Maallaqa dabarsi 🎁", "Maallaqa baasi 🤑", "Hiriyoota affeeri 🔗", "Bonas jijjiiri 💸", "🚀 Amma taphadhu", "🌐 Afaan"],
+    "so": ["Ciyaar 🎮", "Isdiiwaangeli 📝", "Haraaga 💵", "Lacag dhig 💵", "Taageero ☎️", "Tilmaamo 📖", "Lacag dir 🎁", "Lacag la bax 🤑", "Saaxiib casuun 🔗", "Bonus beddel 💸", "🚀 Hadda ciyaar", "🌐 Luuqad"],
+    "ti": ["ተጻወት 🎮", "ተመዝገብ 📝", "ሚዛን ርአ 💵", "ገንዘብ ኣእቱ 💵", "ደገፍ ☎️", "መምርሒ 📖", "ኣመሓላልፍ 🎁", "ኣውጽእ 🤑", "ዓርኪ ዓድም 🔗", "ቦነስ ቀይር 💸", "🚀 ሕጂ ተጻወት", "🌐 ቋንቋ"],
+}
+
+def _user_language(source, user=None):
+    user = user or getattr(source, "effective_user", None) or getattr(source, "from_user", None)
+    user_id = getattr(user, "id", None)
+    if user_id in _LANGUAGE_CACHE:
+        return _LANGUAGE_CACHE[user_id]
+    code = str(getattr(user, "language_code", "") or "").lower().split("-")[0]
+    return code if code in LANGUAGES else "en"
+
+
+async def _language_for_id(user_id):
+    """Get a recipient's saved locale for background notifications."""
+    cached = _LANGUAGE_CACHE.get(user_id)
+    if cached in LANGUAGES:
+        return cached
+    try:
+        profile = await user_manager.get_user(user_id)
+        language = (profile or {}).get("language")
+        if language in LANGUAGES:
+            _LANGUAGE_CACHE[user_id] = language
+            return language
+    except Exception:
+        logger.debug("Could not load saved language for user %s", user_id)
+    return "en"
+
+def _main_keyboard(language="en"):
+    labels = MENU_LABELS.get(language, MENU_LABELS["en"])
+    callbacks = ["menu_play", "menu_register", "menu_balance", "menu_deposit", "menu_support", "menu_instruction", "menu_transfer", "menu_withdraw", "menu_invite", "menu_bonus"]
+    buttons = [InlineKeyboardButton(labels[i], callback_data=callbacks[i]) for i in range(10)]
+    rows = [[buttons[i], buttons[i + 1]] for i in range(0, 10, 2)]
+    rows.extend([
+        [InlineKeyboardButton(labels[10], web_app=WebAppInfo(url=WEBAPP_URL))],
+        [InlineKeyboardButton(labels[11], callback_data="menu_language")],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+def _language_keyboard(language="en"):
+    back = {"am": "⬅️ ተመለስ", "om": "⬅️ Duub-deebi'i", "so": "⬅️ Dib u noqo", "ti": "⬅️ ተመለስ"}
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data=f"language_{code}")]
+        for code, label in LANGUAGES.items()
+    ] + [[InlineKeyboardButton(back.get(language, "⬅️ Back"), callback_data="menu_back")]])
 
 
 async def _send_processing_message(message):
     """Acknowledge slower operations immediately without changing the final response."""
     try:
-        return await message.reply_text("⏳ Please wait…")
+        language = _user_language(message)
+        text = {"am": "⏳ እባክዎ ይጠብቁ…", "om": "⏳ Maaloo eegi…", "so": "⏳ Fadlan sug…", "ti": "⏳ በጃኻ ተጸበ…"}
+        return await message.reply_text(text.get(language, "⏳ Please wait…"))
     except Exception:
         return None
 
@@ -67,6 +146,7 @@ REG_NAME, REG_CONTACT = 0, 1
 AWAIT_PHOTO = 3
 DEPOSIT_AMOUNT, DEPOSIT_TELEBIRR_NAME = 11, 12
 DEPOSIT_CONFIRM, DEPOSIT_TXN_NUMBER = 14, 15
+DEPOSIT_METHOD = 16
 WITHDRAW_AMOUNT, WITHDRAW_TELEBIRR_NAME = 4, 13
 TRANSFER_ID, TRANSFER_AMOUNT, TRANSFER_CONFIRM = 6, 7, 8
 BONUS_CONFIRM = 9
@@ -76,16 +156,7 @@ MAIN_KEYBOARD = ReplyKeyboardRemove()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://kelembingo-frontend-i8yy-9m27.onrender.com/")
 REQUIRED_CHANNEL = "@akibingo"
 REQUIRED_CHANNEL_URL = "https://t.me/akibingo"
-MAIN_INLINE_KEYBOARD = InlineKeyboardMarkup(
-    [
-        [InlineKeyboardButton("Play 🎮", callback_data="menu_play"), InlineKeyboardButton("Register 📝", callback_data="menu_register")],
-        [InlineKeyboardButton("Check Balance 💵", callback_data="menu_balance"), InlineKeyboardButton("Deposit 💵", callback_data="menu_deposit")],
-        [InlineKeyboardButton("Contact Support ☎️", callback_data="menu_support"), InlineKeyboardButton("Instruction 📖", callback_data="menu_instruction")],
-        [InlineKeyboardButton("Transfer 🎁", callback_data="menu_transfer"), InlineKeyboardButton("Withdraw 🤑", callback_data="menu_withdraw")],
-        [InlineKeyboardButton("Invite 🔗", callback_data="menu_invite"), InlineKeyboardButton("Convert Bonus 💸", callback_data="menu_bonus")],
-        [InlineKeyboardButton("🚀 Play Now", web_app=WebAppInfo(url=WEBAPP_URL))],
-    ]
-)
+MAIN_INLINE_KEYBOARD = _main_keyboard()
 
 
 SUBSCRIPTION_PROMPT = (
@@ -120,16 +191,44 @@ SUBSCRIPTION_WHY = (
     "Joining is free and takes just 10 seconds!"
 )
 
+SUBSCRIPTION_LOCALIZED = {
+    "am": (
+        "🔒 የሚያስፈልግ ቻናል ይቀላቀሉ\n\n🎯 ቦቱን ለመጠቀም ይህን ይፋዊ ቻናል ይቀላቀሉ፦\n📢 @akibingo\n\n"
+        "ይቀላቀሉ እና እንደገና ይሞክሩ።",
+        "📋 ለምን ቻናሉን መቀላቀል ያስፈልጋል?\n\n"
+        "🛡️ የተጫዋች ደህንነትን ይጠብቃል።\n⚡ ፈጣን ድጋፍና ክፍያ ያግዛል።\n"
+        "🔔 አስፈላጊ ዝመናዎችንና ውድድሮችን ያሳውቃል።\n\nመቀላቀል ነፃ ነው።"
+    ),
+    "om": (
+        "🔒 Chaanaalii barbaachisaa ta'e irratti makami\n\n🎯 Boticha fayyadamuuf chaanaalii keenya @akibingo irratti makami.\n"
+        "Amma makamiitii irra deebi'ii yaali.",
+        "📋 Maaliif chaanaalii kana irratti makamuu qabda?\n\n🛡️ Nageenya taphataa mirkaneessa.\n"
+        "⚡ Deeggarsa fi kaffaltii saffisaa argatta.\n🔔 Oduu haaraa fi dorgommii ni beeksisa.\n\nMakamuu bilisa."
+    ),
+    "so": (
+        "🔒 Ku biir kanaalka loo baahan yahay\n\n🎯 Si aad bot-ka u isticmaasho, ku biir kanaalkayaga rasmiga ah: @akibingo.\n"
+        "Hadda ku biir oo mar kale isku day.",
+        "📋 Maxaa kanaalka loogu biirayaa?\n\n🛡️ Wuxuu xaqiijiyaa amniga ciyaartoyda.\n"
+        "⚡ Waxaad helaysaa taageero iyo lacag-bixin degdeg ah.\n🔔 Wuxuu kuu sheegaa wararka iyo tartamada.\n\nKu biiristu waa bilaash."
+    ),
+    "ti": (
+        "🔒 ኣድላዪ ቻነል ተጸንበር\n\n🎯 ነቲ bot ንምጥቃም ናብ ወግዓዊ ቻነልና @akibingo ተጸንበር።\n"
+        "ሕጂ ተጸንቢርካ እንደገና ፈትን።",
+        "📋 ስለምንታይ ናብዚ ቻነል ትጽንበር?\n\n🛡️ ድሕነት ተጻወትቲ የረጋግጽ።\n"
+        "⚡ ቅልጡፍ ደገፍን ክፍሊትን ትረክብ።\n🔔 ሓደስቲ ዜናታትን ውድድራትን ይሕብር።\n\nምጽንባር ብነጻ እዩ።"
+    ),
+}
 
-def _subscription_keyboard(show_why: bool = True):
+
+def _subscription_keyboard(show_why: bool = True, language: str = "en"):
     rows = [
-        [InlineKeyboardButton("✅ Join @akibingo", url=REQUIRED_CHANNEL_URL)],
-        [InlineKeyboardButton("🔄 Verify Subscription", callback_data="subscription_verify")],
+        [InlineKeyboardButton(_action_label("join", language), url=REQUIRED_CHANNEL_URL)],
+        [InlineKeyboardButton(_action_label("verify", language), callback_data="subscription_verify")],
     ]
     if show_why:
-        rows.append([InlineKeyboardButton("❓ Why?", callback_data="subscription_why")])
+        rows.append([InlineKeyboardButton(_action_label("why", language), callback_data="subscription_why")])
     else:
-        rows.append([InlineKeyboardButton("⬅️ Back", callback_data="subscription_back")])
+        rows.append([InlineKeyboardButton(_action_label("back", language), callback_data="subscription_back")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -146,10 +245,27 @@ async def _required_channel_status(bot, user_id: int):
 
 
 async def _send_subscription_prompt(message, warning: str = ""):
-    text = SUBSCRIPTION_PROMPT
+    user = getattr(message, "from_user", None)
+    language = _user_language(message, user)
+    if user:
+        try:
+            profile = await user_manager.get_user(user.id)
+            saved_language = (profile or {}).get("language")
+            if saved_language in LANGUAGES:
+                language = saved_language
+                _LANGUAGE_CACHE[user.id] = language
+        except Exception:
+            logger.debug("Could not load saved language for subscription prompt")
+    text = SUBSCRIPTION_LOCALIZED.get(language, (SUBSCRIPTION_PROMPT, SUBSCRIPTION_WHY))[0]
     if warning:
+        warning = {
+            "am": "⚠️ አባልነትዎን አሁን ማረጋገጥ አልተቻለም። ቆይተው ይሞክሩ።",
+            "om": "⚠️ Miseensummaa kee mirkaneessuun hin danda'amne. Boodarra yaali.",
+            "so": "⚠️ Xubinnimada lama xaqiijin karin. Mar dambe isku day.",
+            "ti": "⚠️ ኣባልነትካ ምርግጋጽ ኣይተኻእለን። ድሕሪ ግዜ ፈትን።",
+        }.get(language, warning)
         text = f"{text}\n\n⚠️ {warning}"
-    await message.reply_text(text, reply_markup=_subscription_keyboard())
+    await message.reply_text(text, reply_markup=_subscription_keyboard(language=language))
 
 
 def _admin_id():
@@ -163,6 +279,14 @@ async def _send_start_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE
     user = update.effective_user
     existed = await user_manager.user_exists(user.id)
     u = await user_manager.get_or_create_user(user.id, user.first_name, user.username or "")
+    language = u.get("language")
+    if language not in LANGUAGES:
+        telegram_language = str(getattr(user, "language_code", "") or "").lower().split("-")[0]
+        language = telegram_language if telegram_language in LANGUAGES else "en"
+        await user_manager.set_language(user.id, language)
+    context.user_data["language"] = language
+    _LANGUAGE_CACHE[user.id] = language
+    keyboard = _main_keyboard(language)
 
     # Referral tracking — only attribute a referrer to brand-new users, once.
     # The referrer is rewarded later, when this user completes registration.
@@ -179,12 +303,12 @@ async def _send_start_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE
     if is_reg:
         # Already registered — show full menu
         pw = u.get('play_wallet', 0)
-        text = get_bot_text('welcome_registered', db, name=user.first_name, balance=pw, play_wallet=pw)
-        await update.effective_message.reply_text(text, reply_markup=MAIN_INLINE_KEYBOARD, parse_mode='Markdown')
+        text = get_bot_text('welcome_registered', db, language=language, name=user.first_name, balance=pw, play_wallet=pw)
+        await update.effective_message.reply_text(text, reply_markup=keyboard, parse_mode='Markdown')
     else:
         # New user — needs registration, show banner
-        text = get_bot_text('welcome_new', db)
-        kb = MAIN_INLINE_KEYBOARD
+        text = get_bot_text('welcome_new', db, language=language)
+        kb = keyboard
         banner_path = os.path.join(ASSETS_DIR, 'aki-bingo.jpg')
         try:
             if os.path.exists(banner_path):
@@ -203,9 +327,6 @@ async def _send_start_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE
             logger.warning(f"Banner upload failed, sending text only: {e}")
             await update.effective_message.reply_text(text, reply_markup=kb)
 
-        await update.effective_message.reply_text(
-            get_bot_text('welcome_new_amharic', db)
-        )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -229,8 +350,8 @@ async def subscription_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     await query.edit_message_text(
-        SUBSCRIPTION_WHY,
-        reply_markup=_subscription_keyboard(show_why=False),
+        SUBSCRIPTION_LOCALIZED.get(_user_language(update), (SUBSCRIPTION_PROMPT, SUBSCRIPTION_WHY))[1],
+        reply_markup=_subscription_keyboard(show_why=False, language=_user_language(update)),
     )
 
 
@@ -238,25 +359,35 @@ async def subscription_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     await query.edit_message_text(
-        SUBSCRIPTION_PROMPT,
-        reply_markup=_subscription_keyboard(),
+        SUBSCRIPTION_LOCALIZED.get(_user_language(update), (SUBSCRIPTION_PROMPT, SUBSCRIPTION_WHY))[0],
+        reply_markup=_subscription_keyboard(language=_user_language(update)),
     )
 
 
 async def subscription_verify(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    language = _user_language(update)
+    verify_error = {"am": "ኣሁን ማረጋገጥ አልተቻለም። ቆይተው ይሞክሩ።", "om": "Amma mirkaneessuun hin danda'amne. Boodarra yaali.", "so": "Hadda lama xaqiijin karin. Mar dambe isku day.", "ti": "ሕጂ ምርግጋጽ ኣይከኣልን። ድሕሪ ግዜ ፈትን።"}
+    join_first = {"am": "መጀመሪያ @akibingo ይቀላቀሉና ከዚያ Verify ይጫኑ።", "om": "Dura @akibingo irratti makami, achiis mirkaneessi tuqi.", "so": "Marka hore ku biir @akibingo, dabadeed taabo xaqiiji.", "ti": "ቅድሚ ኩሉ @akibingo ተጸንበር፣ ድሕሪኡ ኣረጋግጽ ጠውቕ።"}
+    verified_answer = {"am": "ምዝገባ ተረጋግጧል!", "om": "Miseensummaan mirkanaa'eera!", "so": "Xubinnimada waa la xaqiijiyay!", "ti": "ኣባልነት ተረጋጊጹ እዩ!"}
     status = await _required_channel_status(context.bot, query.from_user.id)
     if status is None:
-        await query.answer("Couldn't verify right now. Please try again shortly.", show_alert=True)
+        await query.answer(verify_error.get(language, "Couldn't verify right now. Please try again shortly."), show_alert=True)
         return
     if not status:
-        await query.answer("Please join @akibingo first, then tap Verify Subscription.", show_alert=True)
+        await query.answer(join_first.get(language, "Please join @akibingo first, then tap Verify Subscription."), show_alert=True)
         return
 
-    await query.answer("Subscription verified!")
+    await query.answer(verified_answer.get(language, "Subscription verified!"))
     try:
+        verified = {
+            "am": "✅ ምዝገባ ተረጋጊጹ እዩ!",
+            "om": "✅ Miseensuun mirkanaa'eera!",
+            "so": "✅ Diiwaangelinta waa la xaqiijiyay!",
+            "ti": "✅ ምጽንባር ተረጋጊጹ እዩ!",
+        }.get(_user_language(update), "✅ Subscription verified!")
         await query.edit_message_text(
-            "✅ Subscription Verified!",
+            verified,
             reply_markup=InlineKeyboardMarkup([]),
         )
     except Exception:
@@ -283,22 +414,26 @@ async def handle_play(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_registered = u.get('registered') or (u.get('phone') and len(u.get('phone', '')) > 0)
 
     if not is_registered:
+        language = _user_language(update)
+        labels = MENU_LABELS.get(language, MENU_LABELS["en"])
+        menu = {"am": "🏠 ዋና ምናሌ", "om": "🏠 Baafata Guddaa", "so": "🏠 Menu-ka Guud", "ti": "🏠 ቀንዲ ምናሌ"}
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📝 Register Now", callback_data="menu_register")],
-            [InlineKeyboardButton("🏠 Menu", callback_data="menu_back")],
+            [InlineKeyboardButton(labels[1], callback_data="menu_register")],
+            [InlineKeyboardButton(menu.get(language, "🏠 Menu"), callback_data="menu_back")],
         ])
         await update.effective_message.reply_text(
-            get_bot_text('register_ask_contact', db),
+            get_bot_text('register_ask_contact', db, language=_user_language(update)),
             reply_markup=kb,
         )
         return
 
     pw = u.get('play_wallet', 0)
+    labels = MENU_LABELS.get(_user_language(update), MENU_LABELS["en"])
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎮 Play Now — 10 ETB", web_app=WebAppInfo(url=WEBAPP_URL))],
+        [InlineKeyboardButton(labels[10], web_app=WebAppInfo(url=WEBAPP_URL))],
     ])
     await update.effective_message.reply_text(
-        get_bot_text('play_wallet_info', db, play_wallet=pw),
+        get_bot_text('play_wallet_info', db, language=_user_language(update), play_wallet=pw),
         reply_markup=kb, parse_mode='Markdown',
     )
 
@@ -313,17 +448,17 @@ async def handle_register(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await user_manager.is_registered(uid):
         u = await user_manager.get_user(uid)
         await update.effective_message.reply_text(
-            get_bot_text('register_already', db, name=u.get('first_name', ''), phone=u.get('phone', '')),
+            get_bot_text('register_already', db, language=_user_language(update), name=u.get('first_name', ''), phone=u.get('phone', '')),
             reply_markup=MAIN_INLINE_KEYBOARD,
         )
         return ConversationHandler.END
 
     kb = ReplyKeyboardMarkup(
-        [[KeyboardButton("📱 Share Contact", request_contact=True)]],
+        [[KeyboardButton(_action_label("contact", _user_language(update)), request_contact=True)]],
         one_time_keyboard=True, resize_keyboard=True,
     )
     await update.effective_message.reply_text(
-        get_bot_text('register_ask_contact', db),
+        get_bot_text('register_ask_contact', db, language=_user_language(update)),
         reply_markup=kb,
     )
     return REG_CONTACT
@@ -332,7 +467,7 @@ async def handle_register(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reg_contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
     contact = update.message.contact
     if not contact:
-        await update.message.reply_text(get_bot_text('register_ask_contact', db))
+        await update.message.reply_text(get_bot_text('register_ask_contact', db, language=_user_language(update)))
         return REG_CONTACT
 
     phone = contact.phone_number
@@ -366,18 +501,18 @@ async def reg_contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
             result.get("error", "saved_state_not_verified"),
         )
         retry_keyboard = ReplyKeyboardMarkup(
-            [[KeyboardButton("📱 Share Contact", request_contact=True)]],
+            [[KeyboardButton(_action_label("contact", _user_language(update)), request_contact=True)]],
             one_time_keyboard=True,
             resize_keyboard=True,
         )
         await update.message.reply_text(
-            get_bot_text('register_failed', db),
+            get_bot_text('register_failed', db, language=_user_language(update)),
             reply_markup=retry_keyboard,
         )
         return REG_CONTACT
 
     await update.message.reply_text(
-        get_bot_text('register_complete', db, name=name, phone=phone),
+        get_bot_text('register_complete', db, language=_user_language(update), name=name, phone=phone),
         reply_markup=MAIN_KEYBOARD,
     )
 
@@ -388,7 +523,7 @@ async def reg_contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(
                 chat_id=int(referrer_id),
-                text=get_bot_text('referral_joined', db, name=name),
+                text=get_bot_text('referral_joined', db, language=await _language_for_id(referrer_id), name=name),
                 parse_mode='Markdown',
             )
         except Exception as e:
@@ -406,19 +541,20 @@ async def handle_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     info = await user_manager.get_balance_info(uid)
     if not info:
-        await update.effective_message.reply_text("Please /start first.", reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('play_need_start', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return
 
+    language = _user_language(update)
+    labels = MENU_LABELS.get(language, MENU_LABELS["en"])
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("💵 Deposit", callback_data="bal_deposit"),
-         InlineKeyboardButton("🤑 Withdraw", callback_data="bal_withdraw")],
+        [InlineKeyboardButton(labels[3], callback_data="bal_deposit"),
+         InlineKeyboardButton(labels[7], callback_data="bal_withdraw")],
     ])
-    
-    text = (
-        f"💼 *Account Info*\n\n"
-        f"Name:       {info['first_name']}\n"
-        f"Balance:    {info['balance']:.1f} ETB\n"
-        f"Coin:       {info['bonus']}"
+    text = get_bot_text(
+        'balance_info', db, language=language,
+        name=info.get('first_name', update.effective_user.first_name),
+        balance=info.get('balance', 0), play_wallet=info.get('play_wallet', 0),
+        bonus=info.get('bonus', 0),
     )
 
     await update.effective_message.reply_text(
@@ -454,9 +590,10 @@ async def _show_deposit_flow_msg(update: Update, context: ContextTypes.DEFAULT_T
         return ConversationHandler.END
 
     await update.effective_message.reply_text(
-        _payment_text(update, 'deposit_ask_name', db)
+        _payment_text(update, 'deposit_choose_method', db),
+        reply_markup=_deposit_method_keyboard(_user_language(update)),
     )
-    return DEPOSIT_TELEBIRR_NAME
+    return DEPOSIT_METHOD
 
 
 async def _show_deposit_flow(query, context):
@@ -477,12 +614,41 @@ async def _show_deposit_flow(query, context):
         return ConversationHandler.END
 
     try:
-        await query.edit_message_text(_payment_text(query, 'deposit_ask_name', db))
+        await query.edit_message_text(
+            _payment_text(query, 'deposit_choose_method', db),
+            reply_markup=_deposit_method_keyboard(_user_language(query)),
+        )
     except Exception:
         await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text=_payment_text(query, 'deposit_ask_name', db)
+            text=_payment_text(query, 'deposit_choose_method', db),
+            reply_markup=_deposit_method_keyboard(_user_language(query)),
         )
+    return DEPOSIT_METHOD
+
+
+def _deposit_method_keyboard(language="en"):
+    labels = {
+        "en": ("📱 TeleBirr", "🏦 CBE (Commercial Bank of Ethiopia)"),
+        "am": ("📱 ቴሌብር", "🏦 ሲቢኢ (የኢትዮጵያ ንግድ ባንክ)"),
+        "om": ("📱 TeleBirr", "🏦 Baankii Daldalaa Itoophiyaa (CBE)"),
+        "so": ("📱 TeleBirr", "🏦 Bangiga Ganacsiga Itoobiya (CBE)"),
+        "ti": ("📱 TeleBirr", "🏦 ባንኪ ንግዲ ኢትዮጵያ (CBE)"),
+    }.get(language, ("📱 TeleBirr", "🏦 CBE (Commercial Bank of Ethiopia)"))
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(labels[0], callback_data="deposit_method_telebirr")],
+        [InlineKeyboardButton(labels[1], callback_data="deposit_method_cbe")],
+    ])
+
+
+async def choose_deposit_method(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    method = query.data.removeprefix("deposit_method_")
+    if method not in {"telebirr", "cbe"}:
+        return DEPOSIT_METHOD
+    context.user_data["deposit_method"] = method
+    await query.edit_message_text(_payment_text(query, "deposit_ask_name", db))
     return DEPOSIT_TELEBIRR_NAME
 
 
@@ -503,9 +669,37 @@ async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return DEPOSIT_AMOUNT
 
     context.user_data['deposit_amount'] = amount
-    await update.effective_message.reply_text(
-        _payment_text(update, 'deposit_send_to', db, amount=int(amount), phone=_payment_text(update, 'deposit_phone', db)),
-    )
+    language = _user_language(update)
+    method = context.user_data.get("deposit_method", "telebirr")
+    if method == "cbe":
+        account_name = get_bot_text("deposit_cbe_account_name", db, language=language)
+        account_number = get_bot_text("deposit_cbe_account_number", db, language=language)
+        branch = get_bot_text("deposit_cbe_branch", db, language=language)
+        account_type = get_bot_text("deposit_cbe_account_type", db, language=language)
+        if not account_number:
+            await update.effective_message.reply_text(
+                _payment_text(update, "deposit_cbe_unconfigured", db),
+                reply_markup=_deposit_method_keyboard(language),
+            )
+            return DEPOSIT_METHOD
+        payment_text = _payment_text(
+            update, "deposit_send_cbe", db, amount=int(amount),
+            account_name=account_name, account_number=account_number,
+            branch=branch, account_type=account_type,
+        )
+        copy_value = account_number
+    else:
+        phone = get_bot_text("deposit_phone", db)
+        payment_text = _payment_text(update, "deposit_send_to", db, amount=int(amount), phone=phone)
+        copy_value = phone
+    copy_label = {
+        "am": "📋 ቁጥሩን ኮፒ አድርግ", "om": "📋 Lakkoofsa waraabi",
+        "so": "📋 Nuqul ka samee lambarka", "ti": "📋 ቁጽሪ ቅዳ",
+    }.get(language, "📋 Copy account number")
+    copy_markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton(copy_label, copy_text=CopyTextButton(text=copy_value))
+    ]])
+    await update.effective_message.reply_text(payment_text, reply_markup=copy_markup, parse_mode="Markdown")
     return DEPOSIT_TXN_NUMBER
 
 
@@ -550,6 +744,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
         'username': update.message.from_user.username or '',
         'firstName': update.message.from_user.first_name or '',
         'telebirrName': telebirr_name,
+        'paymentMethod': context.user_data.get('deposit_method', 'telebirr'),
         'amount': amount,
         'transactionId': txn_number,
         'senderName': u.get('first_name', 'Unknown') if u else 'Unknown',
@@ -568,6 +763,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     context.user_data.pop('deposit_amount', None)
     context.user_data.pop('telebirr_name', None)
+    context.user_data.pop('deposit_method', None)
 
     await _remove_processing_message(processing_message)
     await update.effective_message.reply_text(
@@ -747,19 +943,19 @@ async def handle_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('play_need_start', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     bal = u.get('play_wallet', 0)
     if bal < 1:
         await update.effective_message.reply_text(
-            get_bot_text('transfer_no_balance', db, balance=bal),
+            get_bot_text('transfer_no_balance', db, language=_user_language(update), balance=bal),
             reply_markup=MAIN_KEYBOARD,
         )
         return ConversationHandler.END
 
     await update.effective_message.reply_text(
-        get_bot_text('transfer_ask_id', db, balance=bal),
+        get_bot_text('transfer_ask_id', db, language=_user_language(update), balance=bal),
         reply_markup=ReplyKeyboardRemove(), parse_mode='Markdown',
     )
     return TRANSFER_ID
@@ -769,23 +965,23 @@ async def transfer_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         recipient_id = int(update.message.text.strip())
     except ValueError:
-        await update.effective_message.reply_text(get_bot_text('transfer_invalid_id', db))
+        await update.effective_message.reply_text(get_bot_text('transfer_invalid_id', db, language=_user_language(update)))
         return TRANSFER_ID
 
     if recipient_id == update.effective_user.id:
-        await update.effective_message.reply_text(get_bot_text('transfer_self', db))
+        await update.effective_message.reply_text(get_bot_text('transfer_self', db, language=_user_language(update)))
         return TRANSFER_ID
 
     recipient = await user_manager.get_user(recipient_id)
     if not recipient:
-        await update.effective_message.reply_text(get_bot_text('transfer_not_found', db))
+        await update.effective_message.reply_text(get_bot_text('transfer_not_found', db, language=_user_language(update)))
         return TRANSFER_ID
 
     context.user_data['transfer_to'] = recipient_id
     context.user_data['transfer_to_name'] = recipient.get('first_name', 'Unknown')
 
     await update.effective_message.reply_text(
-        get_bot_text('transfer_ask_amount', db, name=recipient.get('first_name', 'Unknown'))
+        get_bot_text('transfer_ask_amount', db, language=_user_language(update), name=recipient.get('first_name', 'Unknown'))
     )
     return TRANSFER_AMOUNT
 
@@ -794,10 +990,10 @@ async def transfer_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         amount = float(update.message.text.strip())
         if not math.isfinite(amount):
-            await update.effective_message.reply_text(get_bot_text('transfer_invalid_amount', db))
+            await update.effective_message.reply_text(get_bot_text('transfer_invalid_amount', db, language=_user_language(update)))
             return TRANSFER_AMOUNT
     except ValueError:
-        await update.effective_message.reply_text(get_bot_text('transfer_invalid_amount', db))
+        await update.effective_message.reply_text(get_bot_text('transfer_invalid_amount', db, language=_user_language(update)))
         return TRANSFER_AMOUNT
 
     uid = update.effective_user.id
@@ -805,7 +1001,7 @@ async def transfer_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bal = u.get('play_wallet', 0) if u else 0
 
     if amount < 1 or amount > bal:
-        await update.effective_message.reply_text(get_bot_text('transfer_amount_range', db, balance=bal))
+        await update.effective_message.reply_text(get_bot_text('transfer_amount_range', db, language=_user_language(update), balance=bal))
         return TRANSFER_AMOUNT
 
     context.user_data['transfer_amount'] = amount
@@ -813,11 +1009,11 @@ async def transfer_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     to_name = context.user_data.get('transfer_to_name', 'Unknown')
 
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Confirm", callback_data="tf_yes"),
-         InlineKeyboardButton("❌ Cancel", callback_data="tf_no")],
+        [InlineKeyboardButton(_action_label("confirm", _user_language(update)), callback_data="tf_yes"),
+         InlineKeyboardButton(_action_label("cancel", _user_language(update)), callback_data="tf_no")],
     ])
     await update.effective_message.reply_text(
-        get_bot_text('transfer_confirm', db, amount=amount, name=to_name),
+        get_bot_text('transfer_confirm', db, language=_user_language(update), amount=amount, name=to_name),
         reply_markup=kb, parse_mode='Markdown',
     )
     return TRANSFER_CONFIRM
@@ -828,14 +1024,14 @@ async def transfer_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     if query.data == "tf_no":
 
-        await query.edit_message_text(get_bot_text('transfer_cancelled', db))
+        await query.edit_message_text(get_bot_text('transfer_cancelled', db, language=_user_language(update)))
         return ConversationHandler.END
 
     uid = query.from_user.id
     recipient_id = context.user_data.get('transfer_to')
     amount = context.user_data.get('transfer_amount', 0)
 
-    await query.edit_message_text("⏳ Please wait…")
+    await query.edit_message_text(_action_label("wait", _user_language(update)))
     success = await user_manager.transfer_funds(
         uid,
         recipient_id,
@@ -845,11 +1041,11 @@ async def transfer_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if success:
         to_name = context.user_data.get('transfer_to_name', 'Unknown')
         await query.edit_message_text(
-            get_bot_text('transfer_sent', db, amount=amount, name=to_name),
+            get_bot_text('transfer_sent', db, language=_user_language(update), amount=amount, name=to_name),
             parse_mode='Markdown',
         )
     else:
-        await query.edit_message_text(get_bot_text('transfer_failed', db))
+        await query.edit_message_text(get_bot_text('transfer_failed', db, language=_user_language(update)))
     return ConversationHandler.END
 
 
@@ -862,12 +1058,12 @@ async def handle_convert_bonus(update: Update, context: ContextTypes.DEFAULT_TYP
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('play_need_start', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     coins = u.get('bonus', 0)
     if coins <= 0:
-        await update.effective_message.reply_text(get_bot_text('bonus_no_coins', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('bonus_no_coins', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     rate = get_config_value("cfg_bonus_to_etb_rate", db, as_type=int)
@@ -877,11 +1073,11 @@ async def handle_convert_bonus(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data['convert_operation_key'] = f"telegram-bonus:{uid}:{uuid.uuid4().hex}"
 
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"✅ Convert {coins} coins → {etb} ETB", callback_data="bonus_yes"),
-         InlineKeyboardButton("❌ Cancel", callback_data="bonus_no")],
+        [InlineKeyboardButton(_action_label("convert", _user_language(update), coins=coins, etb=etb), callback_data="bonus_yes"),
+         InlineKeyboardButton(_action_label("cancel", _user_language(update)), callback_data="bonus_no")],
     ])
     await update.effective_message.reply_text(
-        get_bot_text('bonus_convert_info', db, coins=coins, rate=rate, etb=etb),
+        get_bot_text('bonus_convert_info', db, language=_user_language(update), coins=coins, rate=rate, etb=etb),
         reply_markup=kb, parse_mode='Markdown',
     )
     return BONUS_CONFIRM
@@ -892,21 +1088,21 @@ async def bonus_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     if query.data == "bonus_no":
 
-        await query.edit_message_text(get_bot_text('bonus_cancelled', db))
+        await query.edit_message_text(get_bot_text('bonus_cancelled', db, language=_user_language(update)))
         return ConversationHandler.END
 
     uid = query.from_user.id
     rate = get_config_value("cfg_bonus_to_etb_rate", db, as_type=int)
-    await query.edit_message_text("⏳ Please wait…")
+    await query.edit_message_text(_action_label("wait", _user_language(update)))
     etb = await user_manager.convert_bonus(
         uid,
         rate,
         idempotency_key=context.user_data.get('convert_operation_key'),
     )
     if etb is not None:
-        await query.edit_message_text(get_bot_text('bonus_converted', db, etb=etb))
+        await query.edit_message_text(get_bot_text('bonus_converted', db, language=_user_language(update), etb=etb))
     else:
-        await query.edit_message_text(get_bot_text('bonus_convert_failed', db))
+        await query.edit_message_text(get_bot_text('bonus_convert_failed', db, language=_user_language(update)))
     return ConversationHandler.END
 
 
@@ -921,16 +1117,17 @@ async def handle_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
     link = f"https://t.me/{bot_username}?start=ref_{uid}"
     count = await user_manager.get_referral_count(uid)
 
-    share_text = quote(
-        f"🎮 Join me on Aki Bingo and let's win together! Play now:"
-    )
+    language = _user_language(update)
+    share_texts = {"am": "🎮 በአኪ ቢንጎ አብረን እንጫወትና እናሸንፍ! አሁን ይጫወቱ፦", "om": "🎮 Aki Bingo waliin taphannee haa mo'annu! Amma taphadhu:", "so": "🎮 Aan ku ciyaarno Aki Bingo oo aan wada guulaysanno! Hadda ciyaar:", "ti": "🎮 ብAki Bingo ሓቢርና ንጻወትን ንዓወትን! ሕጂ ተጻወት:"}
+    share_text = quote(share_texts.get(language, "🎮 Join me on Aki Bingo and let's win together! Play now:"))
+    share_labels = {"am": "📨 የግብዣ ማገናኛ አጋራ", "om": "📨 Linkii affeerraa qoodi", "so": "📨 La wadaag xiriirka casuumaadda", "ti": "📨 መላግቦ ዕድመ ኣካፍል"}
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "📨 Share invite link",
+            share_labels.get(language, "📨 Share invite link"),
             url=f"https://t.me/share/url?url={quote(link, safe='')}&text={share_text}",
         )],
     ])
-    text = get_bot_text('invite_link', db, link=link, count=count)
+    text = get_bot_text('invite_link', db, language=_user_language(update), link=link, count=count)
     try:
         await update.effective_message.reply_text(
             text, reply_markup=kb, parse_mode='Markdown',
@@ -947,11 +1144,13 @@ async def handle_invite(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_instruction(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.answer()
+    language = _user_language(update)
+    menu = {"am": "🏠 ዋና ምናሌ", "om": "🏠 Baafata Guddaa", "so": "🏠 Menu-ka Guud", "ti": "🏠 ቀንዲ ምናሌ"}
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🏠 Menu", callback_data="menu_back")],
+        [InlineKeyboardButton(menu.get(language, "🏠 Menu"), callback_data="menu_back")],
     ])
     await update.effective_message.reply_text(
-        get_bot_text('instruction', db),
+        get_bot_text('instruction', db, language=_user_language(update)),
         reply_markup=kb, parse_mode='Markdown',
     )
 
@@ -962,14 +1161,14 @@ async def handle_instruction(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def handle_support(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.answer()
+    language = _user_language(update)
+    menu = {"am": "🏠 ዋና ምናሌ", "om": "🏠 Baafata Guddaa", "so": "🏠 Menu-ka Guud", "ti": "🏠 ቀንዲ ምናሌ"}
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🏠 Menu", callback_data="menu_back")],
+        [InlineKeyboardButton(menu.get(language, "🏠 Menu"), callback_data="menu_back")],
     ])
     support_username = get_config_value('cfg_support_username', db, as_type=str)
     await update.effective_message.reply_text(
-        f"🆘 ድጋፍ ይፈልጋሉ?\n\n"
-        f"👇 ለማንኛውም ጥያቄ ወይም አስተያየት 👇\n\n"
-        f"👤 @{support_username}",
+        get_bot_text('support_info', db, language=language, support_username=support_username),
         reply_markup=kb,
     )
 
@@ -986,8 +1185,33 @@ async def handle_menu_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await user_manager.get_or_create_user(uid, update.effective_user.first_name, update.effective_user.username or "")
         u = await user_manager.get_user(uid)
     pw = u.get('play_wallet', 0)
-    text = get_bot_text('welcome_registered', db, name=update.effective_user.first_name, balance=pw, play_wallet=pw)
-    await update.effective_message.reply_text(text, reply_markup=MAIN_INLINE_KEYBOARD, parse_mode='Markdown')
+    text = get_bot_text('welcome_registered', db, language=_user_language(update), name=update.effective_user.first_name, balance=pw, play_wallet=pw)
+    await update.effective_message.reply_text(text, reply_markup=_main_keyboard(_user_language(update)), parse_mode='Markdown')
+
+
+async def handle_language_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    language = _user_language(update)
+    choose = {"am": "🌐 ቋንቋዎን ይምረጡ፦", "om": "🌐 Afaan kee filadhu:", "so": "🌐 Dooro luqaddaada:", "ti": "🌐 ቋንቋኻ ምረጽ:"}
+    await query.message.reply_text(choose.get(language, "🌐 Select your language:"), reply_markup=_language_keyboard(language))
+
+
+async def handle_language_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    language = query.data.removeprefix("language_")
+    if language not in LANGUAGES:
+        await query.answer("ቋንቋ ኣይቅኑዕን" if _user_language(update) == "ti" else "Luuqad sax ma aha" if _user_language(update) == "so" else "Afaan sirrii miti" if _user_language(update) == "om" else "ትክክለኛ ቋንቋ አይደለም", show_alert=True)
+        return
+    await user_manager.set_language(update.effective_user.id, language)
+    context.user_data["language"] = language
+    _LANGUAGE_CACHE[update.effective_user.id] = language
+    await query.answer()
+    changed = {"am": f"✅ ቋንቋ ወደ {LANGUAGES[language]} ተቀይሯል።", "om": f"✅ Afaan gara {LANGUAGES[language]} jijjiirameera.", "so": f"✅ Luuqadda waxaa loo beddelay {LANGUAGES[language]}.", "ti": f"✅ ቋንቋ ናብ {LANGUAGES[language]} ተቐይሩ።"}
+    await query.message.reply_text(
+        changed.get(language, f"✅ Language changed to {LANGUAGES[language]}"),
+        reply_markup=_main_keyboard(language),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -995,10 +1219,11 @@ async def handle_menu_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ═══════════════════════════════════════════════════════════════════
 async def _notify_admin_deposit(deposit_data, deposit_id, context):
     try:
-        text = get_bot_text('admin_deposit_notification', db,
+        text = get_bot_text('admin_deposit_notification', db, language="en",
             first_name=deposit_data.get('firstName', 'Unknown'),
             username=deposit_data.get('username', ''),
             telebirr_name=deposit_data.get('telebirrName', 'N/A'),
+            payment_method=deposit_data.get('paymentMethod', 'telebirr').upper(),
             amount=deposit_data.get('amount', 0),
             transaction_id=deposit_data.get('transactionId', 'N/A'),
             deposit_id=deposit_id,
@@ -1019,7 +1244,7 @@ async def _notify_admin_deposit(deposit_data, deposit_id, context):
 
 async def _notify_admin_withdrawal(withdrawal_data, withdrawal_id, context):
     try:
-        text = get_bot_text('admin_withdrawal_notification', db,
+        text = get_bot_text('admin_withdrawal_notification', db, language="en",
             first_name=withdrawal_data.get('firstName', 'Unknown'),
             username=withdrawal_data.get('username', ''),
             telebirr_name=withdrawal_data.get('telebirrName', 'N/A'),
@@ -1070,23 +1295,23 @@ async def admin_approve_deposit(update: Update, context: ContextTypes.DEFAULT_TY
         settled = settle_deposit(db, deposit_id, "approved")
         if not settled.get("ok"):
             if settled.get("error") == "already_processed":
-                await query.edit_message_text(get_bot_text('admin_already_processed', db, status=settled.get('status')))
+                await query.edit_message_text(get_bot_text('admin_already_processed', db, language=_user_language(update), status=settled.get('status')))
             elif settled.get("error") == "not_found":
-                await query.edit_message_text(get_bot_text('admin_deposit_not_found', db))
+                await query.edit_message_text(get_bot_text('admin_deposit_not_found', db, language=_user_language(update)))
             else:
-                await query.edit_message_text(get_bot_text('admin_error', db, error=settled.get('error', 'settlement failed')))
+                await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=settled.get('error', 'settlement failed')))
             return
         user_id = settled.get('user_id')
         amount = settled.get('amount', 0)
         if user_id:
             try:
-                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('deposit_approved', db, amount=amount))
+                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('deposit_approved', db, language=await _language_for_id(user_id), amount=amount))
             except Exception:
                 pass
-        await query.edit_message_text(get_bot_text('admin_deposit_approved', db, first_name=settled.get('first_name', '?'), amount=amount))
+        await query.edit_message_text(get_bot_text('admin_deposit_approved', db, language=_user_language(update), first_name=settled.get('first_name', '?'), amount=amount))
     except Exception as e:
         logger.error(f"Error approving deposit: {e}")
-        await query.edit_message_text(get_bot_text('admin_error', db, error=str(e)[:100]))
+        await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=str(e)[:100]))
 
 
 async def admin_reject_deposit(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1100,22 +1325,22 @@ async def admin_reject_deposit(update: Update, context: ContextTypes.DEFAULT_TYP
         settled = settle_deposit(db, deposit_id, "rejected")
         if not settled.get("ok"):
             if settled.get("error") == "already_processed":
-                await query.edit_message_text(get_bot_text('admin_already_processed', db, status=settled.get('status')))
+                await query.edit_message_text(get_bot_text('admin_already_processed', db, language=_user_language(update), status=settled.get('status')))
             elif settled.get("error") == "not_found":
-                await query.edit_message_text(get_bot_text('admin_deposit_not_found', db))
+                await query.edit_message_text(get_bot_text('admin_deposit_not_found', db, language=_user_language(update)))
             else:
-                await query.edit_message_text(get_bot_text('admin_error', db, error=settled.get('error', 'settlement failed')))
+                await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=settled.get('error', 'settlement failed')))
             return
         user_id = settled.get('user_id')
         if user_id:
             try:
-                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('deposit_rejected', db))
+                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('deposit_rejected', db, language=await _language_for_id(user_id)))
             except Exception:
                 pass
-        await query.edit_message_text(get_bot_text('admin_deposit_rejected', db, first_name=settled.get('first_name', '?')))
+        await query.edit_message_text(get_bot_text('admin_deposit_rejected', db, language=_user_language(update), first_name=settled.get('first_name', '?')))
     except Exception as e:
         logger.error(f"Error rejecting deposit: {e}")
-        await query.edit_message_text(get_bot_text('admin_error', db, error=str(e)[:100]))
+        await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=str(e)[:100]))
 
 
 async def admin_approve_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1129,23 +1354,23 @@ async def admin_approve_withdraw(update: Update, context: ContextTypes.DEFAULT_T
         settled = settle_withdrawal(db, wid, "approved")
         if not settled.get("ok"):
             if settled.get("error") == "already_processed":
-                await query.edit_message_text(get_bot_text('admin_already_processed', db, status=settled.get('status')))
+                await query.edit_message_text(get_bot_text('admin_already_processed', db, language=_user_language(update), status=settled.get('status')))
             elif settled.get("error") == "not_found":
-                await query.edit_message_text(get_bot_text('admin_withdrawal_not_found', db))
+                await query.edit_message_text(get_bot_text('admin_withdrawal_not_found', db, language=_user_language(update)))
             else:
-                await query.edit_message_text(get_bot_text('admin_error', db, error=settled.get('error', 'settlement failed')))
+                await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=settled.get('error', 'settlement failed')))
             return
         user_id = settled.get('user_id')
         amount = settled.get('amount', 0)
         if user_id:
             try:
-                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('withdraw_approved', db, amount=amount))
+                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('withdraw_approved', db, language=await _language_for_id(user_id), amount=amount))
             except Exception:
                 pass
-        await query.edit_message_text(get_bot_text('admin_withdrawal_approved', db, first_name=settled.get('first_name', '?'), amount=amount))
+        await query.edit_message_text(get_bot_text('admin_withdrawal_approved', db, language=_user_language(update), first_name=settled.get('first_name', '?'), amount=amount))
     except Exception as e:
         logger.error(f"Error approving withdrawal: {e}")
-        await query.edit_message_text(get_bot_text('admin_error', db, error=str(e)[:100]))
+        await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=str(e)[:100]))
 
 
 async def admin_reject_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1159,27 +1384,27 @@ async def admin_reject_withdraw(update: Update, context: ContextTypes.DEFAULT_TY
         settled = settle_withdrawal(db, wid, "rejected")
         if not settled.get("ok"):
             if settled.get("error") == "already_processed":
-                await query.edit_message_text(get_bot_text('admin_already_processed', db, status=settled.get('status')))
+                await query.edit_message_text(get_bot_text('admin_already_processed', db, language=_user_language(update), status=settled.get('status')))
             elif settled.get("error") == "not_found":
-                await query.edit_message_text(get_bot_text('admin_withdrawal_not_found', db))
+                await query.edit_message_text(get_bot_text('admin_withdrawal_not_found', db, language=_user_language(update)))
             else:
-                await query.edit_message_text(get_bot_text('admin_error', db, error=settled.get('error', 'settlement failed')))
+                await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=settled.get('error', 'settlement failed')))
             return
         user_id = settled.get('user_id')
         amount = settled.get('amount', 0)
         if user_id:
             try:
-                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('withdraw_rejected', db, amount=amount))
+                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('withdraw_rejected', db, language=await _language_for_id(user_id), amount=amount))
             except Exception:
                 pass
-        await query.edit_message_text(get_bot_text('admin_withdrawal_rejected', db, first_name=settled.get('first_name', '?'), amount=amount))
+        await query.edit_message_text(get_bot_text('admin_withdrawal_rejected', db, language=_user_language(update), first_name=settled.get('first_name', '?'), amount=amount))
     except Exception as e:
         logger.error(f"Error rejecting withdrawal: {e}")
-        await query.edit_message_text(get_bot_text('admin_error', db, error=str(e)[:100]))
+        await query.edit_message_text(get_bot_text('admin_error', db, language=_user_language(update), error=str(e)[:100]))
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(get_bot_text('cancel', db), reply_markup=MAIN_KEYBOARD)
+    await update.effective_message.reply_text(get_bot_text('cancel', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
     return ConversationHandler.END
 
 
@@ -1189,7 +1414,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_support_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     support_username = get_config_value('cfg_support_username', db, as_type=str)
     await update.effective_message.reply_text(
-        get_bot_text('support_info', db, support_username=support_username)
+        get_bot_text('support_info', db, language=_user_language(update), support_username=support_username)
     )
 
 
@@ -1197,18 +1422,20 @@ async def handle_support_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE)
 # 🏆 Leaderboard
 # ═══════════════════════════════════════════════════════════════════
 async def handle_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    language = _user_language(update)
+    labels = HISTORY_LABELS.get(language, HISTORY_LABELS["en"])
     leaders = await user_manager.get_leaderboard(10)
     if not leaders:
-        await update.effective_message.reply_text(get_bot_text('leaderboard_no_games', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('leaderboard_no_games', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return
 
-    lines = [get_bot_text('leaderboard_title', db)]
+    lines = [get_bot_text('leaderboard_title', db, language=_user_language(update))]
     medals = ["🥇", "🥈", "🥉"]
     for i, u in enumerate(leaders):
         prefix = medals[i] if i < 3 else f" {i+1}."
         name = u.get('first_name', 'Unknown')
         wins = u.get('wins', 0)
-        lines.append(f"{prefix} *{name}* — {wins} wins")
+        lines.append(f"{prefix} *{name}* — {wins} {labels['wins']}")
 
     await update.effective_message.reply_text("\n".join(lines), reply_markup=MAIN_KEYBOARD, parse_mode='Markdown')
 
@@ -1217,21 +1444,23 @@ async def handle_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE)
 # 📜 History
 # ═══════════════════════════════════════════════════════════════════
 async def handle_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    language = _user_language(update)
+    labels = HISTORY_LABELS.get(language, HISTORY_LABELS["en"])
     uid = update.effective_user.id
     history = await user_manager.get_user_history(uid, 10)
     if not history:
-        await update.effective_message.reply_text(get_bot_text('history_no_games', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('history_no_games', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return
 
-    lines = [get_bot_text('history_title', db)]
+    lines = [get_bot_text('history_title', db, language=_user_language(update))]
     for g in history:
-        result = "✅ Won" if g.get('won') else "❌ Lost"
+        result = f"✅ {labels['won']}" if g.get('won') else f"❌ {labels['lost']}"
         stake = g.get('stake', 0)
         prize = g.get('prize', 0)
         date = g.get('created_at', '')
         if hasattr(date, 'strftime'):
             date = date.strftime('%m/%d %H:%M')
-        lines.append(f"• {result} — Stake: {stake} ETB, Derash: {prize} ETB  {date}")
+        lines.append(f"• {result} — {labels['stake']}: {stake} ETB, {labels['derash']}: {prize} ETB  {date}")
 
     await update.effective_message.reply_text("\n".join(lines), reply_markup=MAIN_KEYBOARD, parse_mode='Markdown')
 
@@ -1243,7 +1472,7 @@ async def handle_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(get_bot_text('play_need_start', db, language=_user_language(update)), reply_markup=MAIN_KEYBOARD)
         return
 
     total = u.get('total_games', 0)
@@ -1251,7 +1480,7 @@ async def handle_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     losses = u.get('losses', 0)
     win_rate = f"{(wins / total * 100):.1f}%" if total > 0 else "N/A"
 
-    text = get_bot_text('stats_title', db, total=total, wins=wins, losses=losses,
+    text = get_bot_text('stats_title', db, language=_user_language(update), total=total, wins=wins, losses=losses,
         win_rate=win_rate, balance=u.get('play_wallet', 0), play_wallet=u.get('play_wallet', 0), bonus=u.get('bonus', 0))
     await update.effective_message.reply_text(text, reply_markup=MAIN_KEYBOARD, parse_mode='Markdown')
 
@@ -1329,6 +1558,7 @@ def create_application():
         ],
         per_message=False,
         states={
+            DEPOSIT_METHOD: [CallbackQueryHandler(choose_deposit_method, pattern="^deposit_method_(telebirr|cbe)$")],
             DEPOSIT_TELEBIRR_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, deposit_telebirr_name)],
             DEPOSIT_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, deposit_amount)],
             DEPOSIT_TXN_NUMBER: [MessageHandler(filters.TEXT & ~filters.COMMAND, deposit_txn_number)],
@@ -1401,6 +1631,8 @@ def create_application():
     app.add_handler(CallbackQueryHandler(handle_instruction, pattern="^menu_instruction$"))
     app.add_handler(CallbackQueryHandler(handle_support, pattern="^menu_support$"))
     app.add_handler(CallbackQueryHandler(handle_menu_back, pattern="^menu_back$"))
+    app.add_handler(CallbackQueryHandler(handle_language_menu, pattern="^menu_language$"))
+    app.add_handler(CallbackQueryHandler(handle_language_choice, pattern="^language_(en|am|om|so|ti)$"))
     app.add_handler(CallbackQueryHandler(subscription_verify, pattern="^subscription_verify$"))
     app.add_handler(CallbackQueryHandler(subscription_why, pattern="^subscription_why$"))
     app.add_handler(CallbackQueryHandler(subscription_back, pattern="^subscription_back$"))

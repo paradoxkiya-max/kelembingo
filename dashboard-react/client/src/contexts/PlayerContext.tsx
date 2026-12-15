@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { playerApi, type Player, type PublicStats } from "@/lib/gateway";
 import { observePlayer } from "@/lib/realtime";
+import { PLAYER_LANGUAGES, setPlayerPreference } from "@/lib/playerPreferences";
 
 export type TelegramAuthState = "detecting" | "browser" | "telegram-no-init-data" | "authenticating" | "authenticated" | "auth-failed";
 type PlayerContextValue = { player: Player | null; stats: PublicStats | null; loading: boolean; telegramAvailable: boolean; telegramState: TelegramAuthState; authError: string; refresh: () => Promise<void>; applyPlayWallet: (balance: number) => void; logout: () => void };
@@ -42,6 +43,13 @@ function cachePlayer(player: Player | null | undefined) {
   } catch {
     // Local storage can be unavailable in privacy-restricted WebViews; the
     // signed X-Player-Token remains the real source of authorization.
+  }
+}
+
+function syncSavedLanguage(player: Player | null) {
+  const language = player?.language;
+  if (PLAYER_LANGUAGES.some(([code]) => code === language)) {
+    setPlayerPreference("aki-bingo:language", language!);
   }
 }
 
@@ -93,6 +101,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const next = normalizePlayer(result.user);
         if (!next) throw new Error("Player session is no longer available");
         cachePlayer(next);
+        syncSavedLanguage(next);
         setPlayer(next);
         setTelegramState("authenticated");
         setLoading(false);
@@ -144,6 +153,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const next = normalizePlayer(auth.user);
       if (!next) throw new Error("Telegram authentication returned no player identity");
       cachePlayer(next);
+      syncSavedLanguage(next);
       setPlayer(next);
       setTelegramState("authenticated");
       setLoading(false);

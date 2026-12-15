@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Moon, Volume2, VolumeX, Sun, BookOpen } from "lucide-react";
 import { PLAYER_LANGUAGES, getPlayerLanguage, getPlayerSoundEnabled, playerCopy, setPlayerPreference, type PlayerLanguage } from "@/lib/playerPreferences";
+import { usePlayer } from "@/contexts/PlayerContext";
+import { playerApi } from "@/lib/gateway";
+import { toast } from "sonner";
 
 const rules = [
   ["cardSelection", "cardSelectionDesc"], ["gameplay", "gameplayDesc"], ["winningPatterns", "winningPatternsDesc"], ["claiming", "claimingDesc"], ["fairPlay", "fairPlayDesc"],
 ] as const;
 
 export default function Settings() {
+  const { player } = usePlayer();
   const [dark, setDark] = useState(() => localStorage.getItem("aki-bingo:theme") !== "light");
   const [sound, setSound] = useState(getPlayerSoundEnabled);
   const [language, setLanguage] = useState<PlayerLanguage>(getPlayerLanguage);
@@ -34,6 +38,7 @@ export default function Settings() {
   function chooseLanguage(code: PlayerLanguage) {
     setLanguage(code);
     setPlayerPreference("aki-bingo:language", code);
+    if (player) void playerApi.setLanguage(code).catch(() => toast.error("Language saved on this device, but could not sync to your account."));
   }
 
   return <div className="min-h-[calc(100vh-56px)] bg-[linear-gradient(180deg,#0D1117_0%,#0A1628_42%,#111827_100%)] px-4 py-5 pb-24">

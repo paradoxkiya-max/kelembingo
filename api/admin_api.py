@@ -514,6 +514,28 @@ class PlayerAuthRequest(BaseModel):
     initData: str
 
 
+class PlayerLanguageRequest(BaseModel):
+    language: str
+
+
+@app.post("/api/player/language")
+async def set_player_language(req: PlayerLanguageRequest, request: Request):
+    user_id = _require_player(request)
+    language = (req.language or "").strip().lower()
+    if language not in {"en", "am", "om", "so", "ti"}:
+        raise HTTPException(status_code=400, detail="Unsupported language")
+
+    def _save_language():
+        ref = db.collection("users").document(str(user_id))
+        snap = ref.get()
+        if not snap.exists:
+            raise HTTPException(status_code=404, detail="Player not found")
+        ref.update({"language": language, "updated_at": datetime.now(tz=timezone.utc)})
+        return {"ok": True, "language": language}
+
+    return await asyncio.to_thread(_save_language)
+
+
 @app.post("/api/player/reconcile-state")
 async def reconcile_player_state(request: Request):
     """Reconcile a player's active-round pointer without changing funds.
@@ -2784,8 +2806,21 @@ async def seed_bot_content():
 @app.get("/api/admin/bot-content")
 async def get_bot_content():
     """Get all bot content messages."""
+    from handlers.bot_content import DEFAULTS
     docs = db.collection('bot_content').get()
-    return [{"id": d.id, **d.to_dict()} for d in docs]
+    items = [{"id": d.id, **d.to_dict()} for d in docs]
+    existing = {item.get("key") or item.get("id") for item in items}
+    items.extend(
+        {
+            "id": key,
+            "key": key,
+            "content": value,
+            "category": key.split("_")[0],
+        }
+        for key, value in DEFAULTS.items()
+        if key not in existing
+    )
+    return items
 
 
 @app.post("/api/admin/bot-content/{key}")

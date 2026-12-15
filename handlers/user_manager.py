@@ -59,6 +59,18 @@ class UserManager:
     async def get_user(self, user_id: int) -> Optional[Dict]:
         return await asyncio.to_thread(self._get_user_sync, user_id)
 
+    def _set_language_sync(self, user_id: int, language: str) -> bool:
+        if language not in {'en', 'am', 'om', 'so', 'ti'}:
+            return False
+        self.users_ref.document(str(user_id)).set({
+            'language': language,
+            'updated_at': datetime.now(tz=timezone.utc),
+        }, merge=True)
+        return True
+
+    async def set_language(self, user_id: int, language: str) -> bool:
+        return await asyncio.to_thread(self._set_language_sync, user_id, language)
+
     async def user_exists(self, user_id: int) -> bool:
         return await asyncio.to_thread(
             lambda: self.users_ref.document(str(user_id)).get().exists

@@ -7,6 +7,7 @@ import { walletValue } from "@/lib/format";
 import { cardValues, fallbackCartela, isValidCartela } from "@/lib/cartelaFallback";
 import { observeCartelaPool, observeRound } from "@/lib/realtime";
 import { callerVoice } from "@/lib/bingoVoice";
+import { getPlayerLanguage, playerCopy, type PlayerLanguage } from "@/lib/playerPreferences";
 
 const VALID_STAKES = [10, 20];
 const MAX_CARTELAS = 2;
@@ -84,12 +85,12 @@ function requestId() {
   return `cartela-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function errorMessage(value: unknown) {
-  const message = value instanceof Error && value.message ? value.message : "The selection update failed. Please try again.";
+function errorMessage(value: unknown, t: (key: string) => string) {
+  const message = value instanceof Error && value.message ? value.message : t("selectionFailed");
   if (/not enough balance|insufficient balance/i.test(message)) {
-    return "Insufficient balance. Add funds to your wallet to select this cartela.";
+    return t("insufficientCartelaFunds");
   }
-  return message;
+  return t("selectionFailed");
 }
 
 function calcDerash(playerCount: number, pending: PendingMap, stake: number) {
@@ -102,6 +103,13 @@ export default function CartelaSelect() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const { player, applyPlayWallet } = usePlayer();
+  const [language, setLanguage] = useState<PlayerLanguage>(getPlayerLanguage);
+  const t = playerCopy(language);
+  useEffect(() => {
+    const sync = () => setLanguage(getPlayerLanguage());
+    window.addEventListener("aki-bingo:preferences", sync);
+    return () => window.removeEventListener("aki-bingo:preferences", sync);
+  }, []);
   const userId = String(player?.user_id || player?.id || "");
   const requestedStake = Number(new URLSearchParams(search).get("stake"));
   const stake = VALID_STAKES.includes(requestedStake) ? requestedStake : 10;
@@ -226,7 +234,7 @@ export default function CartelaSelect() {
     tails.set(number, tracked);
     void tracked.catch((cause) => {
       if (epochRef.current !== epoch || currentRoundIdRef.current !== roundId || intentSeq !== localIntentSeqRef.current) return;
-      setError(errorMessage(cause));
+      setError(errorMessage(cause, t));
       void playerApi.reconcile().then((result) => {
         const serverWallet = Number(result.user?.play_wallet);
         if (Number.isFinite(serverWallet)) publishWallet(serverWallet);
@@ -282,18 +290,18 @@ export default function CartelaSelect() {
         navigateToGame(confirmed);
         return;
       }
-      throw new Error("The server did not confirm the selected cartelas.");
+      throw new Error(t("serverCartelaConfirm"));
     } catch (cause) {
       if (epochRef.current !== epoch) return;
       handoffRef.current = false;
       setTransitioning(false);
-      const message = errorMessage(cause).toLowerCase();
+      const message = errorMessage(cause, t).toLowerCase();
       if (message.includes("already started") || message.includes("no longer") || message.includes("completed") || message.includes("selecting")) {
         cleanupSelection();
         setLoading(true);
         onRetry();
       } else {
-        setError(errorMessage(cause));
+        setError(errorMessage(cause, t));
       }
     }
   }, [cleanupSelection, navigateToGame, player?.first_name, player?.username, userId]);
@@ -301,7 +309,7 @@ export default function CartelaSelect() {
   const openRound = useCallback((next: Round, epoch: number, onRetry: () => void) => {
     if (epochRef.current !== epoch) return;
     const id = roundIdOf(next);
-    if (!id) throw new Error("The round has no ID.");
+    if (!id) throw new Error(t("roundNoId"));
     cleanupSelection();
     currentRoundIdRef.current = id;
     roundRef.current = next;
@@ -433,7 +441,7 @@ export default function CartelaSelect() {
         }
         break;
       }
-      if (!active) throw new Error("Unable to find a game.");
+      if (!active) throw new Error(t("unableFindGame"));
       if (epochRef.current !== epoch) return;
       if (active.status === "playing" || hasPlayerEntry(active, userId)) {
         navigateToGame(active);
@@ -443,7 +451,7 @@ export default function CartelaSelect() {
     } catch (cause) {
       if (epochRef.current !== epoch) return;
       setLoading(false);
-      setError(errorMessage(cause));
+      setError(errorMessage(cause, t));
     } finally {
       playRunningRef.current = false;
       if (playRerunRef.current) {
@@ -493,7 +501,7 @@ export default function CartelaSelect() {
     const isOtherTaken = taken.has(number) || otherTaken.has(number);
     if (selecting && (current.length >= MAX_CARTELAS || isOtherTaken)) return;
     if (selecting && walletRef.current < stake) {
-      setError("Insufficient balance. Add funds to your wallet to select this cartela.");
+      setError(t("insufficientCartelaFunds"));
       return;
     }
     const next = selecting ? [...current, number] : current.filter((item) => item !== number);
@@ -522,21 +530,21 @@ export default function CartelaSelect() {
     <div className="absolute inset-0 pointer-events-none bg-[linear-gradient(180deg,rgba(13,15,34,0.4),rgba(13,15,34,0.1),rgba(13,15,34,0.4))]" />
     <div className="relative z-10 mx-auto flex h-full min-h-0 w-full max-w-[420px] flex-col">
       <div className="flex items-center justify-between border-b border-white/5 px-4 pb-2 pt-4">
-        <button onClick={() => { cleanupSelection(); navigate("/"); }} className="flex items-center gap-1 rounded-lg bg-indigo-600/90 px-3.5 py-1.5 text-xs font-bold text-white shadow-md transition-all hover:bg-indigo-700"><ArrowLeft className="h-3.5 w-3.5" /> Back</button>
-        <h3 className="text-sm font-bold tracking-wide text-white">Select Cartela</h3><span className="w-[62px]" />
+        <button onClick={() => { cleanupSelection(); navigate("/"); }} className="flex items-center gap-1 rounded-lg bg-indigo-600/90 px-3.5 py-1.5 text-xs font-bold text-white shadow-md transition-all hover:bg-indigo-700"><ArrowLeft className="h-3.5 w-3.5" /> {t("back")}</button>
+        <h3 className="text-sm font-bold tracking-wide text-white">{t("selectCartela")}</h3><span className="w-[62px]" />
       </div>
       <div className="flex items-center justify-between gap-1 border-b border-white/5 bg-[#111326]/60 px-4 py-3 text-[11px] font-semibold text-gray-300">
-        <div className="flex gap-2"><Summary label="Wallet" value={`${displayWallet} ETB`} tone="text-[#34D399]" /><Summary label="Stake" value={`${stake} ETB`} tone="text-[#FF8C00]" /><Summary label="DERASH" value={`${displayDerash} ETB`} tone="text-[#8B5CF6]" /></div>
-        <div className="relative flex min-w-[55px] items-center justify-center overflow-hidden rounded-lg border border-emerald-500/30 bg-emerald-600/20 px-3.5 py-1.5 text-emerald-400"><div className="absolute inset-0 bg-gradient-to-r from-emerald-500 to-emerald-300 opacity-30" style={{ width: `${Math.max(0, Math.min(100, (seconds / SELECTION_DURATION) * 100))}%` }} /><span className="relative z-10 text-xs font-bold">{transitioning || closed ? "Starting…" : `${seconds}s`}</span></div>
+        <div className="flex gap-2"><Summary label={t("wallet")} value={`${displayWallet} ETB`} tone="text-[#34D399]" /><Summary label={t("bet")} value={`${stake} ETB`} tone="text-[#FF8C00]" /><Summary label={t("pool")} value={`${displayDerash} ETB`} tone="text-[#8B5CF6]" /></div>
+        <div className="relative flex min-w-[55px] items-center justify-center overflow-hidden rounded-lg border border-emerald-500/30 bg-emerald-600/20 px-3.5 py-1.5 text-emerald-400"><div className="absolute inset-0 bg-gradient-to-r from-emerald-500 to-emerald-300 opacity-30" style={{ width: `${Math.max(0, Math.min(100, (seconds / SELECTION_DURATION) * 100))}%` }} /><span className="relative z-10 text-xs font-bold">{transitioning || closed ? t("selectionStarting") : `${seconds}s`}</span></div>
       </div>
-      {loading ? <div className="flex flex-1 items-center justify-center py-16 text-sm text-white/35"><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Finding game…</div> : <>
-        <div className="card-select-grid grid min-h-0 flex-1 grid-cols-8 content-start gap-1.5 overflow-y-auto px-2 py-2 max-[360px]:grid-cols-7 max-[360px]:gap-1" aria-label="Available cartelas">{CARTELA_NUMBERS.map((number) => {
+      {loading ? <div className="flex flex-1 items-center justify-center py-16 text-sm text-white/35"><Loader2 className="mr-2 h-4 w-4 animate-spin" /> {t("findingGame")}</div> : <>
+        <div className="card-select-grid grid min-h-0 flex-1 grid-cols-8 content-start gap-1.5 overflow-y-auto px-2 py-2 max-[360px]:grid-cols-7 max-[360px]:gap-1" aria-label={t("availableCartelas")}>{CARTELA_NUMBERS.map((number) => {
           const isSelected = selected.includes(number);
           const isTaken = !isSelected && (taken.has(number) || otherTaken.has(number));
           return <button key={number} type="button" disabled={closed || isTaken || transitioning} onClick={() => toggleCard(number)} className={`relative flex aspect-square items-center justify-center rounded-lg border text-[13px] font-extrabold transition-all duration-150 active:scale-[0.92] ${isSelected ? "z-10 scale-[1.05] border-emerald-400/60 bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-[0_0_20px_rgba(16,185,129,0.6),0_4px_12px_rgba(16,185,129,0.3)]" : isTaken ? "cursor-not-allowed border-orange-400/30 bg-gradient-to-br from-orange-500 to-orange-600 text-white opacity-85" : "border-white/10 bg-gradient-to-br from-[#1E2340] to-[#151833] text-white shadow-[0_2px_8px_rgba(0,0,0,0.3)]"}`}>{number}</button>;
         })}</div>
-        {selected.length > 0 && <div className="sticky bottom-0 z-20 shrink-0 border-t border-white/5 bg-[#0e1026]/95 px-3 py-2 shadow-[0_-8px_20px_rgba(0,0,0,0.28)]"><div className="flex justify-center gap-2">{selected.map((number) => <MiniPreview key={number} card={cards.find((item) => item.number === number) || fallbackCartela(number)} number={number} active={activePreview === number || (activePreview === null && number === selected[selected.length - 1])} onActivate={() => setActivePreview(number)} />)}</div></div>}
-        <div className="shrink-0 border-t border-white/5 bg-[#0a0f1d] pb-4"><div className="flex items-center justify-between px-4 py-2 text-xs"><span className="font-semibold text-gray-400">Selected: <span className="font-bold text-emerald-400">{selected.length}/{MAX_CARTELAS}</span> cards</span><span className="font-semibold text-gray-400">Total Cost: <span className="font-bold text-orange-400">{selected.length * stake} ETB</span></span></div><div className="flex gap-3 px-4 py-2"><button onClick={() => { cleanupSelection(); navigate("/"); }} className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-bold text-white transition-all hover:bg-white/20">Cancel</button></div>{error && <div className="px-4 pt-1 text-center text-[11px] text-red-300" role="alert">{error}</div>}</div>
+        {selected.length > 0 && <div className="sticky bottom-0 z-20 shrink-0 border-t border-white/5 bg-[#0e1026]/95 px-3 py-2 shadow-[0_-8px_20px_rgba(0,0,0,0.28)]"><div className="flex justify-center gap-2">{selected.map((number) => <MiniPreview key={number} card={cards.find((item) => item.number === number) || fallbackCartela(number)} number={number} active={activePreview === number || (activePreview === null && number === selected[selected.length - 1])} onActivate={() => setActivePreview(number)} t={t} />)}</div></div>}
+        <div className="shrink-0 border-t border-white/5 bg-[#0a0f1d] pb-4"><div className="flex items-center justify-between px-4 py-2 text-xs"><span className="font-semibold text-gray-400">{t("selected")}: <span className="font-bold text-emerald-400">{selected.length}/{MAX_CARTELAS}</span> {t("cards")}</span><span className="font-semibold text-gray-400">{t("totalCost")}: <span className="font-bold text-orange-400">{selected.length * stake} ETB</span></span></div><div className="flex gap-3 px-4 py-2"><button onClick={() => { cleanupSelection(); navigate("/"); }} className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-bold text-white transition-all hover:bg-white/20">{t("cancel")}</button></div>{error && <div className="px-4 pt-1 text-center text-[11px] text-red-300" role="alert">{error}</div>}</div>
       </>}
     </div>
   </div>;
@@ -544,7 +552,7 @@ export default function CartelaSelect() {
 
 function Summary({ label, value, tone }: { label: string; value: string; tone: string }) { return <div className="flex flex-col justify-center rounded-lg border border-white/5 bg-[#1E2340] px-2 py-1"><span className="text-[9px] uppercase leading-none text-gray-500">{label}</span><span className={`mt-0.5 font-bold leading-normal ${tone}`}>{value}</span></div>; }
 
-function MiniPreview({ card, number, active, onActivate }: { card: Cartela; number: number; active: boolean; onActivate: () => void }) {
+function MiniPreview({ card, number, active, onActivate, t }: { card: Cartela; number: number; active: boolean; onActivate: () => void; t: (key: string) => string }) {
   const values = cardValues(card, number);
-  return <div onClick={onActivate} className={`cursor-pointer overflow-hidden rounded-lg border-2 transition-all ${active ? "flex-[2] border-orange-400 shadow-[0_0_16px_rgba(255,140,0,0.3)]" : "flex-1 border-transparent opacity-60 scale-[0.95]"}`}><div className="bg-orange-500/10 py-0.5 text-center text-[10px] font-extrabold text-orange-400">CARTELA NO: {number}</div><div className="grid grid-cols-5 gap-0.5 px-1"><div className="col-span-5 grid grid-cols-5 gap-0.5">{["B", "I", "N", "G", "O"].map((letter, index) => <span key={letter} className="rounded-[3px] py-0.5 text-center text-[8px] font-black text-white" style={{ background: ["#3B82F6", "#8B5CF6", "#D946EF", "#10B981", "#F97316"][index] }}>{letter}</span>)}</div>{values.map((value, index) => <span key={`${value}-${index}`} className={`rounded-[3px] py-0.5 text-center text-[8px] font-extrabold ${index === 12 ? "bg-emerald-600 text-white" : "bg-white/5 text-gray-300"}`}>{index === 12 ? "★" : value}</span>)}</div></div>;
+  return <div onClick={onActivate} className={`cursor-pointer overflow-hidden rounded-lg border-2 transition-all ${active ? "flex-[2] border-orange-400 shadow-[0_0_16px_rgba(255,140,0,0.3)]" : "flex-1 border-transparent opacity-60 scale-[0.95]"}`}><div className="bg-orange-500/10 py-0.5 text-center text-[10px] font-extrabold text-orange-400">{t("cartelaNo")}: {number}</div><div className="grid grid-cols-5 gap-0.5 px-1"><div className="col-span-5 grid grid-cols-5 gap-0.5">{["B", "I", "N", "G", "O"].map((letter, index) => <span key={letter} className="rounded-[3px] py-0.5 text-center text-[8px] font-black text-white" style={{ background: ["#3B82F6", "#8B5CF6", "#D946EF", "#10B981", "#F97316"][index] }}>{letter}</span>)}</div>{values.map((value, index) => <span key={`${value}-${index}`} className={`rounded-[3px] py-0.5 text-center text-[8px] font-extrabold ${index === 12 ? "bg-emerald-600 text-white" : "bg-white/5 text-gray-300"}`}>{index === 12 ? "★" : value}</span>)}</div></div>;
 }

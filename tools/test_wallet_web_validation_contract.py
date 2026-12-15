@@ -14,8 +14,8 @@ assert "'send_to': send_to" in admin_api
 assert "export function formatWithdrawalValidation" in gateway
 assert "deposit_required" in gateway
 assert "account_new" in gateway
-assert "formatWithdrawalValidation(validation)" in wallet
-assert ".replace('{phone}', config.phone" in wallet
+assert 'messages[validation.error || ""] || t("validateWithdrawal")' in wallet
 assert "const minimumAmount = depositConfig.minimum_amount || 10" in wallet
+assert 't("depositUnavailable")' in wallet
 
 print("PASS: web wallet deposit and withdrawal validation contract")
