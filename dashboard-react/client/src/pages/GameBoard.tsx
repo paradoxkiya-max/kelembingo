@@ -239,14 +239,17 @@ export default function GameBoard() {
     }
     const key = `${round.id || roundId}:${winnerId}:${cartelaNumber}`;
     const name = round.winner_name || round.players?.[winnerId]?.name || "Player";
-    setWinnerAnnouncement({ key, name, cartelaNumber, payout: Number(round.prize_per_winner || 0), isSelf: winnerId === playerId });
-    if (announcedWinner.current !== key) {
-      // Only consume the win once it is actually played: if the voice is
-      // muted, unmuting on this screen still lets the jingle play.
-      if (voice) {
-        announcedWinner.current = key;
-        void voicePlayer.current?.playWin();
-      }
+    const announcement = { key, name, cartelaNumber, payout: Number(round.prize_per_winner || 0), isSelf: winnerId === playerId };
+    if (announcedWinner.current === key) return;
+    if (voice) {
+      // The voice queue plays all remaining number calls before the win cue.
+      // Show the winner dialog only after that cue finishes, so it never covers
+      // a number announcement that is still playing.
+      announcedWinner.current = key;
+      void voicePlayer.current?.playWin().then(() => setWinnerAnnouncement(announcement));
+    } else {
+      // Keep the game usable when voice is muted or unavailable.
+      setWinnerAnnouncement(announcement);
     }
   }, [navigate, playerId, round, roundId, selectionPath, voice]);
 

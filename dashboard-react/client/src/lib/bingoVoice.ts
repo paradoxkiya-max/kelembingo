@@ -168,15 +168,7 @@ export class BingoVoicePlayer {
   private enqueue(kind: ClipKind, number?: number): Promise<void> {
     const generation = this.generation;
     if (kind === "call" && number !== undefined) this.clipFor(number);
-    if (kind === "win") {
-      // The round is over: keep only the newest waiting call (the winning
-      // number is the last one) so the jingle follows it promptly.
-      const calls = this.pending.filter((clip) => clip.kind === "call");
-      const newestCall = calls[calls.length - 1];
-      for (const waiting of this.pending) {
-        if (waiting !== newestCall) waiting.dropped = true;
-      }
-    } else {
+    if (kind === "call") {
       // Bound the backlog: a long freeze must not leave the voice minutes
       // behind the board. The newest calls are kept.
       const calls = this.pending.filter((clip) => clip.kind === "call");

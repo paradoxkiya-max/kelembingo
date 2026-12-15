@@ -120,7 +120,7 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("keeps only the newest waiting call when the win arrives", async () => {
+  it("finishes every queued number call before playing the win cue", async () => {
     const player = new BingoVoicePlayer();
     const call = player.enqueueNumber(2);
     const older = player.enqueueNumber(17);
@@ -129,7 +129,7 @@ describe("bingo caller voice", () => {
     await Promise.all([call, older, newest, win]);
 
     expect(harness.state.played).toEqual([
-      bingoCallAudioPath(2), bingoCallAudioPath(62), bingoWinAudioPath(),
+      bingoCallAudioPath(2), bingoCallAudioPath(17), bingoCallAudioPath(62), bingoWinAudioPath(),
     ]);
     player.stop();
   });

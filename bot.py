@@ -66,6 +66,8 @@ PLAY_STAKE = 10
 
 MAIN_KEYBOARD = ReplyKeyboardRemove()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://kelembingo-frontend-i8yy-9m27.onrender.com/")
+REQUIRED_CHANNEL = "@akibingo"
+REQUIRED_CHANNEL_URL = "https://t.me/akibingo"
 MAIN_INLINE_KEYBOARD = InlineKeyboardMarkup(
     [
         [InlineKeyboardButton("Play 🎮", callback_data="menu_play"), InlineKeyboardButton("Register 📝", callback_data="menu_register")],
@@ -78,6 +80,70 @@ MAIN_INLINE_KEYBOARD = InlineKeyboardMarkup(
 )
 
 
+SUBSCRIPTION_PROMPT = (
+    "🔒 Join Required\n\n"
+    "🎯 To use the bot, you must join our official channel:\n\n"
+    "📢 @akibingo\n\n"
+    "Why join?\n"
+    "• 🎲 Unlock all bingo rooms\n"
+    "• 💎 Faster payout approvals\n"
+    "• 🔔 Stay updated with new features\n\n"
+    "Join now and try again!"
+)
+
+SUBSCRIPTION_WHY = (
+    "📋 Why Subscription is Required\n\n"
+    "1. Security & Verification:\n"
+    "   • 🛡️ Ensures you're a real player\n"
+    "   • 🚫 Reduces fraud and abuse\n"
+    "   • 🔒 Protects everyone's balance\n\n"
+    "2. Better Service:\n"
+    "   • ⚡ Priority support\n"
+    "   • 💎 Faster withdrawals\n"
+    "   • 🎁 Exclusive bonuses\n\n"
+    "3. Communication:\n"
+    "   • 🔔 Important updates\n"
+    "   • 🏆 Tournament announcements\n"
+    "   • 🎉 Special events\n\n"
+    "4. Community:\n"
+    "   • 🤝 Connect with other players\n"
+    "   • 💬 Share tips and strategies\n"
+    "   • 🎮 Grow together\n\n"
+    "Joining is free and takes just 10 seconds!"
+)
+
+
+def _subscription_keyboard(show_why: bool = True):
+    rows = [
+        [InlineKeyboardButton("✅ Join @akibingo", url=REQUIRED_CHANNEL_URL)],
+        [InlineKeyboardButton("🔄 Verify Subscription", callback_data="subscription_verify")],
+    ]
+    if show_why:
+        rows.append([InlineKeyboardButton("❓ Why?", callback_data="subscription_why")])
+    else:
+        rows.append([InlineKeyboardButton("⬅️ Back", callback_data="subscription_back")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _required_channel_status(bot, user_id: int):
+    """Return True/False for membership, or None when Telegram could not verify."""
+    try:
+        member = await bot.get_chat_member(chat_id=REQUIRED_CHANNEL, user_id=user_id)
+    except Exception as exc:
+        logger.warning("Could not verify @akibingo membership for user %s: %s", user_id, exc)
+        return None
+    return member.status in {"creator", "administrator", "member"} or (
+        member.status == "restricted" and bool(getattr(member, "is_member", False))
+    )
+
+
+async def _send_subscription_prompt(message, warning: str = ""):
+    text = SUBSCRIPTION_PROMPT
+    if warning:
+        text = f"{text}\n\n⚠️ {warning}"
+    await message.reply_text(text, reply_markup=_subscription_keyboard())
+
+
 def _admin_id():
     return int(ADMIN_CHAT_ID) if ADMIN_CHAT_ID else 0
 
@@ -85,16 +151,16 @@ def _admin_id():
 # ═══════════════════════════════════════════════════════════════════
 # /start
 # ═══════════════════════════════════════════════════════════════════
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def _send_start_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE, start_args=None):
     user = update.effective_user
     existed = await user_manager.user_exists(user.id)
     u = await user_manager.get_or_create_user(user.id, user.first_name, user.username or "")
 
     # Referral tracking — only attribute a referrer to brand-new users, once.
     # The referrer is rewarded later, when this user completes registration.
-    if not existed and context.args and context.args[0].startswith("ref_"):
+    if not existed and start_args and start_args[0].startswith("ref_"):
         try:
-            referrer_id = int(context.args[0][4:])
+            referrer_id = int(start_args[0][4:])
             if referrer_id != user.id and await user_manager.get_user(referrer_id):
                 await user_manager.set_referred_by(user.id, referrer_id)
         except (ValueError, IndexError):
@@ -132,6 +198,64 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(
             get_bot_text('welcome_new_amharic', db)
         )
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    start_args = list(context.args or [])
+    status = await _required_channel_status(context.bot, update.effective_user.id)
+    if status is not True:
+        context.user_data["subscription_start_args"] = start_args
+        warning = (
+            "We couldn't verify your membership right now. Please try again shortly."
+            if status is None
+            else ""
+        )
+        await _send_subscription_prompt(update.effective_message, warning)
+        return
+
+    context.user_data.pop("subscription_start_args", None)
+    await _send_start_welcome(update, context, start_args)
+
+
+async def subscription_why(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_text(
+        SUBSCRIPTION_WHY,
+        reply_markup=_subscription_keyboard(show_why=False),
+    )
+
+
+async def subscription_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_text(
+        SUBSCRIPTION_PROMPT,
+        reply_markup=_subscription_keyboard(),
+    )
+
+
+async def subscription_verify(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    status = await _required_channel_status(context.bot, query.from_user.id)
+    if status is None:
+        await query.answer("Couldn't verify right now. Please try again shortly.", show_alert=True)
+        return
+    if not status:
+        await query.answer("Please join @akibingo first, then tap Verify Subscription.", show_alert=True)
+        return
+
+    await query.answer("Subscription verified!")
+    try:
+        await query.edit_message_text(
+            "✅ Subscription Verified!",
+            reply_markup=InlineKeyboardMarkup([]),
+        )
+    except Exception:
+        logger.debug("Could not update subscription prompt for user %s", query.from_user.id)
+
+    start_args = context.user_data.pop("subscription_start_args", [])
+    await _send_start_welcome(update, context, start_args)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1269,6 +1393,9 @@ def create_application():
     app.add_handler(CallbackQueryHandler(handle_instruction, pattern="^menu_instruction$"))
     app.add_handler(CallbackQueryHandler(handle_support, pattern="^menu_support$"))
     app.add_handler(CallbackQueryHandler(handle_menu_back, pattern="^menu_back$"))
+    app.add_handler(CallbackQueryHandler(subscription_verify, pattern="^subscription_verify$"))
+    app.add_handler(CallbackQueryHandler(subscription_why, pattern="^subscription_why$"))
+    app.add_handler(CallbackQueryHandler(subscription_back, pattern="^subscription_back$"))
 
     # ─── Admin approve/reject callbacks (fallback when ADMIN_BOT_TOKEN not set) ───
     app.add_handler(CallbackQueryHandler(admin_approve_deposit, pattern="^approve_(?!withdraw_)"))

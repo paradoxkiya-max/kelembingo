@@ -122,6 +122,8 @@ assert "observePlayer" in player_context and "playerApi.reconcile" in player_con
 assert "observeAdminCollections" in admin_context and "realtimeRevision" in admin_context
 assert "observePlayerPayments" in wallet_source and "cacheAt.current = 0" in wallet_source
 assert "claimBingo" not in game_source
+assert "playWin().then(() => setWinnerAnnouncement(announcement))" in game_source
+assert "every remaining number call before the win cue" in game_source
 assert "complete_round" in admin_source and "winner_entries" in admin_source
 
 print("realtime and single-winner hardening regression check: PASS")
