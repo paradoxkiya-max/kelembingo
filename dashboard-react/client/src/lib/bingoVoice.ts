@@ -1,19 +1,16 @@
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
-export const BINGO_CALL_INTERVAL_MS = 5_000;
 
 const AUDIO_CLIP_TIMEOUT_MS = 4_000;
 const CLIP_RETRY_DELAY_MS = 120;
 // A failed clip is only retried when it failed quickly; retrying a clip that
 // played for seconds would restart audible speech.
 const FAST_FAILURE_MS = 1_000;
-// Keep this much room between a retried clip and the next call's slot.
-const RETRY_HEADROOM_MS = 620;
 
 // 0.1 s of silence. Playing it inside a user gesture is what lets mobile
 // WebViews start the real clips later.
 const SILENT_WAV =
-  "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=";
+  "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=";
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -49,13 +46,13 @@ interface QueuedClip {
 }
 
 /**
- * Plays the prerecorded caller voice, strictly on the call cadence.
+ * Plays the prerecorded caller voice: one complete announcement per call.
  *
- * The server calls one number every five seconds. This player keeps starts on
- * that grid: a call never begins before its slot, a clip still playing when
- * its successor's slot arrives is cut, and a backlog is never replayed - the
- * newest call supersedes any that are still waiting, so the voice always
- * announces the number the board is showing instead of drifting behind it.
+ * Calls are played strictly one after another - a clip always runs to its end
+ * (or its stall timeout) before the next starts, so nothing overlaps and
+ * nothing is skipped, even when several numbers arrive together. The server
+ * calls one number every five seconds and each clip is under two seconds, so
+ * in normal play every announcement finishes well before the next call.
  */
 export class BingoVoicePlayer {
   private readonly audioCache = new Map<string, HTMLAudioElement>();
@@ -65,20 +62,14 @@ export class BingoVoicePlayer {
   private activeAudio: HTMLAudioElement | null = null;
   private finishActive: (() => void) | null = null;
   private generation = 0;
-  // Epoch ms of the next free call slot; 0 means "not anchored yet".
-  private nextSlotAt = 0;
-  private waitingForSlot = false;
-  private winRequested = false;
   private unlocked = false;
   private unlockAudio: HTMLAudioElement | null = null;
-
-  constructor(private readonly callIntervalMs = BINGO_CALL_INTERVAL_MS) {}
 
   enqueueNumber(number: number): Promise<void> {
     return this.enqueue(bingoCallAudioPath(number), "call");
   }
 
-  /** Play the win jingle as soon as the call that is playing finishes. */
+  /** Play the win jingle after the calls that are already queued. */
   playWin(): Promise<void> {
     return this.enqueue(bingoWinAudioPath(), "win");
   }
@@ -106,9 +97,6 @@ export class BingoVoicePlayer {
 
   stop(): void {
     this.generation += 1;
-    this.nextSlotAt = 0;
-    this.waitingForSlot = false;
-    this.winRequested = false;
     const waiting = this.pending;
     this.pending = [];
     for (const clip of waiting) clip.resolve();
@@ -121,23 +109,16 @@ export class BingoVoicePlayer {
 
   private enqueue(path: string, kind: ClipKind): Promise<void> {
     const generation = this.generation;
-    // Start the fetch now; playback still waits for its slot.
+    // Start the fetch now; playback waits for the queue.
     if (typeof Audio !== "undefined") this.getAudio(path);
     if (kind === "win") {
       // The round is over: keep only the newest waiting call (the winning
-      // number is the last one) and stop holding calls for their slot.
-      this.winRequested = true;
+      // number is the last one) so the jingle follows it promptly. Older
+      // calls would already be stale by the time they played.
       const calls = this.pending.filter((clip) => clip.kind === "call");
       const newestCall = calls[calls.length - 1];
       for (const waiting of this.pending) {
         if (waiting !== newestCall) waiting.dropped = true;
-      }
-      if (this.waitingForSlot) this.finishActive?.();
-    } else {
-      // Anything still waiting is already stale: the newest call supersedes
-      // the older ones so the voice follows the board.
-      for (const waiting of this.pending) {
-        if (waiting.kind === "call") waiting.dropped = true;
       }
     }
     return new Promise((resolve) => {
@@ -156,40 +137,7 @@ export class BingoVoicePlayer {
           clip.resolve();
           continue;
         }
-
-        let deadline: number | undefined;
-        if (clip.kind === "call") {
-          const now = Date.now();
-          // More than one interval late means the process stalled (tab
-          // suspended, socket gap). Re-anchor to now instead of bursting
-          // through the backlog to catch up.
-          if (this.nextSlotAt && now > this.nextSlotAt + this.callIntervalMs) {
-            this.nextSlotAt = now;
-          }
-          const startAt = Math.max(now, this.nextSlotAt);
-          // Once a win is queued the cadence is irrelevant: announce the last
-          // call at once so the round can end.
-          if (startAt > now && !this.winRequested) {
-            // A win wakes this wait instead of leaving the last call behind.
-            this.waitingForSlot = true;
-            await this.wait(startAt - now, clip.generation);
-            this.waitingForSlot = false;
-          }
-          if (clip.generation !== this.generation) {
-            clip.resolve();
-            continue;
-          }
-          // Anchor from the real start, not the planned one: after a win wake
-          // the clip starts early and the grid must follow it.
-          this.nextSlotAt = this.winRequested ? 0 : Date.now() + this.callIntervalMs;
-          // A zero interval means "no cadence" (tests): there is no slot to
-          // protect, so the clip gets its full timeout instead of a deadline
-          // that has already passed.
-          deadline = this.callIntervalMs > 0 && !this.winRequested ? this.nextSlotAt : undefined;
-        }
-
-        await this.playClipWithRetry(clip.path, clip.generation, deadline);
-        if (clip.kind === "win") this.winRequested = false;
+        await this.playClipWithRetry(clip.path, clip.generation);
         clip.resolve();
       }
     } finally {
@@ -213,32 +161,25 @@ export class BingoVoicePlayer {
     return audio;
   }
 
-  private async playClipWithRetry(
-    path: string,
-    generation: number,
-    deadline?: number,
-  ): Promise<boolean> {
+  private async playClipWithRetry(path: string, generation: number): Promise<boolean> {
     const startedAt = Date.now();
-    const played = await this.playClip(path, generation, deadline);
+    const played = await this.playClip(path, generation);
     if (played || generation !== this.generation || typeof Audio === "undefined" || typeof window === "undefined") {
       return played;
     }
     // Retrying a clip that already ran for seconds would restart audible
     // speech; only quick failures get a second attempt.
     if (Date.now() - startedAt > FAST_FAILURE_MS) return false;
-    if (deadline !== undefined && deadline - Date.now() < CLIP_RETRY_DELAY_MS + RETRY_HEADROOM_MS) {
-      return false;
-    }
 
     // A fresh element forces mobile WebViews to retry transient media/decode failures.
     this.audioCache.delete(path);
     await this.wait(CLIP_RETRY_DELAY_MS, generation);
     if (generation !== this.generation) return false;
-    return this.playClip(path, generation, deadline);
+    return this.playClip(path, generation);
   }
 
-  /** Returns false if the browser rejects, errors, stalls, or runs out of slot. */
-  private playClip(path: string, generation: number, deadline?: number): Promise<boolean> {
+  /** Returns false if the browser rejects, errors, or stalls on a clip. */
+  private playClip(path: string, generation: number): Promise<boolean> {
     if (typeof Audio === "undefined" || typeof window === "undefined" || generation !== this.generation) {
       return Promise.resolve(false);
     }
@@ -274,16 +215,7 @@ export class BingoVoicePlayer {
       this.finishActive = cancel;
       audio.addEventListener("ended", onEnded, { once: true });
       audio.addEventListener("error", onError, { once: true });
-
-      // The clip may never cross into the next call's slot.
-      const budget = deadline === undefined
-        ? AUDIO_CLIP_TIMEOUT_MS
-        : Math.min(AUDIO_CLIP_TIMEOUT_MS, deadline - Date.now() - 100);
-      if (budget <= 0) {
-        finish(false);
-        return;
-      }
-      timeout = window.setTimeout(() => finish(false), budget);
+      timeout = window.setTimeout(() => finish(false), AUDIO_CLIP_TIMEOUT_MS);
       try {
         void audio.play().catch(() => finish(false));
       } catch {

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  BINGO_CALL_INTERVAL_MS,
   BINGO_LETTERS,
   BingoVoicePlayer,
   bingoCallAudioPath,
@@ -83,7 +82,6 @@ afterEach(() => {
 describe("bingo caller voice", () => {
   it("maps all 75 numbers to the sounds folder and its 15-number B/I/N/G/O columns", () => {
     expect(BINGO_LETTERS).toEqual(["B", "I", "N", "G", "O"]);
-    expect(BINGO_CALL_INTERVAL_MS).toBe(5_000);
     expect(bingoWinAudioPath()).toBe("/sounds/bingowin.mp3");
     for (let number = 1; number <= 75; number += 1) {
       const letter = BINGO_LETTERS[Math.floor((number - 1) / 15)];
@@ -104,7 +102,7 @@ describe("bingo caller voice", () => {
 
   it("announces every call in order when calls arrive one at a time", async () => {
     installAudioMocks();
-    const player = new BingoVoicePlayer(0);
+    const player = new BingoVoicePlayer();
     const numbers = [2, 17, 32, 47, 62];
     for (const number of numbers) await player.enqueueNumber(number);
 
@@ -112,68 +110,33 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("supersedes a waiting call so the voice follows the board", async () => {
+  it("plays a burst in order without skipping or overlapping", async () => {
     installAudioMocks();
-    vi.useFakeTimers();
     const player = new BingoVoicePlayer();
-    const first = player.enqueueNumber(2);
-    const stale = player.enqueueNumber(17);
-    const latest = player.enqueueNumber(62);
+    // Five numbers delivered within one second, as after a reconnect.
+    const numbers = [2, 17, 32, 47, 62];
+    const done = numbers.map((number) => player.enqueueNumber(number));
+    await Promise.all(done);
 
-    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS);
-    await Promise.all([first, stale, latest]);
-
-    // 17 was still waiting when 62 was called: announcing it would lag.
-    expect(played).toEqual([bingoCallAudioPath(2), bingoCallAudioPath(62)]);
+    expect(played).toEqual(numbers.map((number) => bingoCallAudioPath(number)));
     player.stop();
   });
 
-  it("keeps calls exactly on the five-second grid", async () => {
-    installAudioMocks();
-    vi.useFakeTimers();
-    const startedAt = Date.now();
-    const player = new BingoVoicePlayer();
-    const first = player.enqueueNumber(2);
-    const second = player.enqueueNumber(17);
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(playTimes).toEqual([startedAt]);
-
-    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS);
-    expect(playTimes).toEqual([startedAt, startedAt + BINGO_CALL_INTERVAL_MS]);
-    await Promise.all([first, second]);
-    player.stop();
-  });
-
-  it("re-anchors after a long stall instead of bursting through the backlog", async () => {
-    installAudioMocks();
-    vi.useFakeTimers();
-    const startedAt = Date.now();
-    const player = new BingoVoicePlayer();
-    const first = player.enqueueNumber(2);
-    await vi.advanceTimersByTimeAsync(0);
-    const second = player.enqueueNumber(17);
-
-    // The clock jumps while the tab was frozen; the old slot timer fires late.
-    vi.setSystemTime(startedAt + 60_000);
-    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS);
-
-    expect(playTimes).toEqual([startedAt, startedAt + 65_000]);
-    await Promise.all([first, second]);
-    player.stop();
-  });
-
-  it("cuts a clip that overruns its slot so the next call is not late", async () => {
+  it("finishes a clip before starting the next one", async () => {
     installAudioMocks();
     vi.useFakeTimers();
     autoEnd = false;
-    const startedAt = Date.now();
     const player = new BingoVoicePlayer();
     const first = player.enqueueNumber(2);
     const second = player.enqueueNumber(17);
 
-    await vi.advanceTimersByTimeAsync(BINGO_CALL_INTERVAL_MS);
-    expect(playTimes).toEqual([startedAt, startedAt + BINGO_CALL_INTERVAL_MS]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    // The first clip is still running: nothing may overlap it.
+    expect(played).toEqual([bingoCallAudioPath(2)]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(played).toEqual([bingoCallAudioPath(2), bingoCallAudioPath(17)]);
+    expect(playTimes[1] - playTimes[0]).toBeGreaterThanOrEqual(4_000);
 
     player.stop();
     await Promise.all([first, second]);
@@ -194,37 +157,10 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("announces the last call immediately and then the win, without waiting for a slot", async () => {
-    installAudioMocks();
-    vi.useFakeTimers();
-    const startedAt = Date.now();
-    const player = new BingoVoicePlayer();
-    const first = player.enqueueNumber(2);
-    const last = player.enqueueNumber(17);
-    const win = player.playWin();
-
-    await Promise.all([first, last, win]);
-    expect(played).toEqual([
-      bingoCallAudioPath(2), bingoCallAudioPath(17), bingoWinAudioPath(),
-    ]);
-    expect(playTimes).toEqual([startedAt, startedAt, startedAt]);
-    player.stop();
-  });
-
-  it("unlocks media once, inside the first user gesture", () => {
-    installAudioMocks();
-    const player = new BingoVoicePlayer();
-    player.unlock();
-    player.unlock();
-
-    expect(played).toHaveLength(1);
-    expect(played[0].startsWith("data:audio/wav;base64,")).toBe(true);
-  });
-
   it("stops the current clip and drops queued calls when disabled", async () => {
     installAudioMocks();
     autoEnd = false;
-    const player = new BingoVoicePlayer(0);
+    const player = new BingoVoicePlayer();
     const first = player.enqueueNumber(2);
     const second = player.enqueueNumber(17);
     const idle = player.whenIdle();
@@ -240,7 +176,7 @@ describe("bingo caller voice", () => {
     installAudioMocks();
     const path = bingoCallAudioPath(2);
     rejectedAudioPaths.add(path);
-    const player = new BingoVoicePlayer(0);
+    const player = new BingoVoicePlayer();
     await player.enqueueNumber(2);
 
     // One attempt plus one quick retry, then the caller moves on.
@@ -252,11 +188,21 @@ describe("bingo caller voice", () => {
     installAudioMocks();
     const path = bingoCallAudioPath(17);
     transientFailurePaths.add(path);
-    const player = new BingoVoicePlayer(0);
+    const player = new BingoVoicePlayer();
     await player.enqueueNumber(17);
 
     expect(played).toEqual([path, path]);
     expect(audioInstances.get(path)).toBe(2);
     player.stop();
+  });
+
+  it("unlocks media once, inside the first user gesture", () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer();
+    player.unlock();
+    player.unlock();
+
+    expect(played).toHaveLength(1);
+    expect(played[0].startsWith("data:audio/wav;base64,")).toBe(true);
   });
 });
