@@ -1,16 +1,13 @@
+import { Howl, Howler } from "howler";
+
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 
-const AUDIO_CLIP_TIMEOUT_MS = 4_000;
-const CLIP_RETRY_DELAY_MS = 120;
-// A failed clip is only retried when it failed quickly; retrying a clip that
-// played for seconds would restart audible speech.
-const FAST_FAILURE_MS = 1_000;
-
-// 0.1 s of silence. Playing it inside a user gesture is what lets mobile
-// WebViews start the real clips later.
-const SILENT_WAV =
-  "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=";
+// How long a clip may stay silent or stuck before the queue moves on.
+const STALL_TIMEOUT_MS = 4_000;
+// Silent clip: playing it inside a gesture activates the audio context.
+const SILENT_MP3 =
+  "data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA//////////////////////////////////////////////////////////////////8AAAA8TEFNRTMuOThyAc0AAAAAAAAAABSAJAJAQgAAgAAAA8AAB+0BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//uQxAAAAANIAAAAAgAAAAA";
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -38,106 +35,75 @@ export function bingoWinAudioPath(): string {
 type ClipKind = "call" | "win";
 
 interface QueuedClip {
-  path: string;
   kind: ClipKind;
+  number?: number;
   generation: number;
   dropped: boolean;
   resolve: () => void;
 }
 
 /**
- * Plays the prerecorded caller voice: one complete announcement per call.
+ * Plays the prerecorded caller voice, one complete announcement at a time.
  *
- * Calls are played strictly one after another - a clip always runs to its end
- * (or its stall timeout) before the next starts, so nothing overlaps and
- * nothing is skipped, even when several numbers arrive together. The server
- * calls one number every five seconds and each clip is under two seconds, so
- * in normal play every announcement finishes well before the next call.
+ * Built on Howler like the reference project: the clips are decoded once into
+ * memory (preloaded while the player is still choosing cards), the win jingle
+ * is ready from the start, and the audio context is unlocked on the first
+ * gesture. Calls are played strictly one after another - a clip always ends
+ * before the next starts - so nothing overlaps and nothing is skipped.
  */
 export class BingoVoicePlayer {
-  private readonly audioCache = new Map<string, HTMLAudioElement>();
+  private readonly clips = new Map<string, Howl>();
+  private readonly winClip: Howl;
   private pending: QueuedClip[] = [];
   private idleResolvers: (() => void)[] = [];
   private pumping = false;
-  private activeAudio: HTMLAudioElement | null = null;
-  private finishActive: (() => void) | null = null;
+  private active: Howl | null = null;
+  private activeId: number | null = null;
+  private activeFinish: (() => void) | null = null;
   private generation = 0;
   private unlocked = false;
-  private unlocking = false;
-  private unlockAudio: HTMLAudioElement | null = null;
-  private preloadRequested = new Set<string>();
-  private preloadQueue: string[] = [];
-  private preloading = false;
 
-  enqueueNumber(number: number): Promise<void> {
-    return this.enqueue(bingoCallAudioPath(number), "call");
+  constructor() {
+    this.winClip = new Howl({
+      src: [bingoWinAudioPath()],
+      preload: true,
+      volume: 0.9,
+    });
   }
 
   /**
-   * Download every clip into the browser's HTTP cache ahead of time, so a
-   * call never spends its five-second window on the network. This is the same
-   * mechanism images use: the bytes are fetched once and reused by the audio
-   * element when the number is called. Safe to call from several screens.
+   * Decode every call clip ahead of time, so a call never spends its
+   * five-second window loading. Idempotent.
    */
   preloadAll(): void {
     for (let number = 1; number <= BINGO_NUMBER_COUNT; number += 1) {
-      this.queuePreload(bingoCallAudioPath(number));
+      this.clipFor(number);
     }
-    this.queuePreload(bingoWinAudioPath());
   }
 
-  private queuePreload(path: string): void {
-    if (this.preloadRequested.has(path)) return;
-    this.preloadRequested.add(path);
-    this.preloadQueue.push(path);
-    void this.pumpPreload();
-  }
-
-  private async pumpPreload(): Promise<void> {
-    if (this.preloading || typeof fetch !== "function") return;
-    this.preloading = true;
-    try {
-      // One at a time: warming must never compete with the round's own requests.
-      while (this.preloadQueue.length) {
-        const path = this.preloadQueue.shift()!;
-        try {
-          const response = await fetch(path, { cache: "force-cache" });
-          if (!response.ok) this.preloadRequested.delete(path);
-        } catch {
-          // A missing clip is reported when it is played; never break the game.
-          this.preloadRequested.delete(path);
-        }
-      }
-    } finally {
-      this.preloading = false;
-    }
+  enqueueNumber(number: number): Promise<void> {
+    return this.enqueue("call", number);
   }
 
   /** Play the win jingle after the calls that are already queued. */
   playWin(): Promise<void> {
-    return this.enqueue(bingoWinAudioPath(), "win");
+    return this.enqueue("win");
   }
 
   /**
-   * Call from a user gesture before the first call. Mobile WebViews refuse
-   * media that was never started inside a gesture; this silent clip is that
-   * first start. Safe to call repeatedly - it retries until it succeeds.
+   * Call from a user gesture before the first call. WebViews refuse audio
+   * that was never started inside a gesture; resuming the context and playing
+   * a silent clip is the activation they accept. Safe to call repeatedly.
    */
   unlock(): void {
-    if (this.unlocked || this.unlocking || typeof Audio === "undefined") return;
-    this.unlocking = true;
-    // Keep a reference: a collected element can cancel the unlock.
-    this.unlockAudio = new Audio(SILENT_WAV);
-    void this.unlockAudio.play()
-      .then(() => {
-        this.unlocked = true;
-        this.unlocking = false;
-      })
-      .catch(() => {
-        // A gesture that still gets blocked must not end the attempts.
-        this.unlocking = false;
-        this.unlockAudio = null;
-      });
+    if (this.unlocked) return;
+    try {
+      if (Howler.ctx && Howler.ctx.state !== "running") void Howler.ctx.resume();
+      new Howl({ src: [SILENT_MP3], volume: 0, preload: true }).play();
+      this.unlocked = true;
+    } catch {
+      // Audio stays optional; the game never depends on it.
+    }
   }
 
   whenIdle(): Promise<void> {
@@ -150,21 +116,42 @@ export class BingoVoicePlayer {
     const waiting = this.pending;
     this.pending = [];
     for (const clip of waiting) clip.resolve();
-    this.finishActive?.();
-    this.activeAudio?.pause();
-    if (this.activeAudio) this.activeAudio.currentTime = 0;
-    this.activeAudio = null;
-    this.finishActive = null;
+    // Settle the playing clip now: a stopped Howl never fires "end", and the
+    // queue must not wait for its stall timeout.
+    this.activeFinish?.();
+    if (this.active && this.activeId !== null) {
+      try {
+        this.active.stop(this.activeId);
+      } catch {
+        // Already stopped or never started.
+      }
+    }
+    this.active = null;
+    this.activeId = null;
   }
 
-  private enqueue(path: string, kind: ClipKind): Promise<void> {
+  private clipFor(number: number): Howl {
+    const path = bingoCallAudioPath(number);
+    let clip = this.clips.get(path);
+    if (!clip) {
+      clip = new Howl({
+        src: [path],
+        preload: true,
+        volume: 0.8,
+        // A broken file is retried next time instead of staying cached.
+        onloaderror: () => this.clips.delete(path),
+      });
+      this.clips.set(path, clip);
+    }
+    return clip;
+  }
+
+  private enqueue(kind: ClipKind, number?: number): Promise<void> {
     const generation = this.generation;
-    // Start the fetch now; playback waits for the queue.
-    if (typeof Audio !== "undefined") this.getAudio(path);
+    if (kind === "call" && number !== undefined) this.clipFor(number);
     if (kind === "win") {
       // The round is over: keep only the newest waiting call (the winning
-      // number is the last one) so the jingle follows it promptly. Older
-      // calls would already be stale by the time they played.
+      // number is the last one) so the jingle follows it promptly.
       const calls = this.pending.filter((clip) => clip.kind === "call");
       const newestCall = calls[calls.length - 1];
       for (const waiting of this.pending) {
@@ -172,7 +159,7 @@ export class BingoVoicePlayer {
       }
     }
     return new Promise((resolve) => {
-      this.pending.push({ path, kind, generation, dropped: false, resolve });
+      this.pending.push({ kind, number, generation, dropped: false, resolve });
       void this.pump();
     });
   }
@@ -187,7 +174,8 @@ export class BingoVoicePlayer {
           clip.resolve();
           continue;
         }
-        await this.playClipWithRetry(clip.path, clip.generation);
+        const sound = clip.kind === "win" ? this.winClip : this.clipFor(clip.number!);
+        await this.play(sound, clip.generation);
         clip.resolve();
       }
     } finally {
@@ -200,98 +188,48 @@ export class BingoVoicePlayer {
     }
   }
 
-  private getAudio(path: string): HTMLAudioElement {
-    let audio = this.audioCache.get(path);
-    if (!audio) {
-      audio = new Audio(path);
-      audio.preload = "auto";
-      audio.load();
-      this.audioCache.set(path, audio);
-    }
-    return audio;
-  }
-
-  private async playClipWithRetry(path: string, generation: number): Promise<boolean> {
-    const startedAt = Date.now();
-    const played = await this.playClip(path, generation);
-    if (played || generation !== this.generation || typeof Audio === "undefined" || typeof window === "undefined") {
-      return played;
-    }
-    // Retrying a clip that already ran for seconds would restart audible
-    // speech; only quick failures get a second attempt.
-    if (Date.now() - startedAt > FAST_FAILURE_MS) return false;
-
-    // A fresh element forces mobile WebViews to retry transient media/decode failures.
-    this.audioCache.delete(path);
-    await this.wait(CLIP_RETRY_DELAY_MS, generation);
-    if (generation !== this.generation) return false;
-    return this.playClip(path, generation);
-  }
-
-  /** Returns false if the browser rejects, errors, or stalls on a clip. */
-  private playClip(path: string, generation: number): Promise<boolean> {
-    if (typeof Audio === "undefined" || typeof window === "undefined" || generation !== this.generation) {
-      return Promise.resolve(false);
-    }
-    const audio = this.getAudio(path);
-    audio.pause();
-    audio.currentTime = 0;
-    this.activeAudio = audio;
-
+  /** Resolves when the clip ends, fails, or stalls - never overlaps the next. */
+  private play(sound: Howl, generation: number): Promise<void> {
     return new Promise((resolve) => {
-      let finished = false;
-      let timeout: number | undefined;
-      const finish = (played: boolean) => {
-        if (finished) return;
-        finished = true;
-        if (timeout !== undefined) window.clearTimeout(timeout);
-        audio.removeEventListener("ended", onEnded);
-        audio.removeEventListener("error", onError);
-        if (!played) {
-          try {
-            audio.pause();
-            audio.currentTime = 0;
-          } catch {
-            // Some WebViews reject currentTime resets before metadata is ready.
-          }
-        }
-        if (this.finishActive === cancel) this.finishActive = null;
-        if (this.activeAudio === audio) this.activeAudio = null;
-        resolve(played);
-      };
-      const onEnded = () => finish(true);
-      const onError = () => finish(false);
-      const cancel = () => finish(false);
-      this.finishActive = cancel;
-      audio.addEventListener("ended", onEnded, { once: true });
-      audio.addEventListener("error", onError, { once: true });
-      timeout = window.setTimeout(() => finish(false), AUDIO_CLIP_TIMEOUT_MS);
-      try {
-        void audio.play().catch(() => finish(false));
-      } catch {
-        finish(false);
+      if (generation !== this.generation) {
+        resolve();
+        return;
       }
-    });
-  }
-
-  private wait(durationMs: number, generation: number): Promise<void> {
-    if (generation !== this.generation) return Promise.resolve();
-    return new Promise((resolve) => {
-      const timer = window.setTimeout(() => {
-        if (this.finishActive === finish) this.finishActive = null;
-        resolve();
-      }, durationMs);
+      let settled = false;
+      let timeout: number | undefined;
       const finish = () => {
-        window.clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        sound.off("end", finish);
+        sound.off("playerror", finish);
+        sound.off("loaderror", finish);
+        if (this.activeFinish === finish) this.activeFinish = null;
+        if (this.active === sound) {
+          this.active = null;
+          this.activeId = null;
+        }
         resolve();
       };
-      this.finishActive = finish;
+      sound.once("end", finish);
+      sound.once("playerror", finish);
+      sound.once("loaderror", finish);
+
+      const id = sound.play();
+      if (id === undefined) {
+        finish();
+        return;
+      }
+      this.active = sound;
+      this.activeId = id;
+      this.activeFinish = finish;
+      timeout = window.setTimeout(finish, STALL_TIMEOUT_MS);
     });
   }
 }
 
 /**
  * One caller for the whole app: the selection screen warms the clips and the
- * game screen plays them without downloading again.
+ * game screen plays them without loading again.
  */
 export const callerVoice = new BingoVoicePlayer();

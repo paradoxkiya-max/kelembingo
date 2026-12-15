@@ -33,7 +33,9 @@ export default function GameBoard() {
   const [cardError, setCardError] = useState("");
   const [marked, setMarked] = useState<Record<number, Set<number>>>({});
   const [autoMark, setAutoMark] = useState(true);
-  const [voice, setVoice] = useState(true);
+  const [voice, setVoice] = useState(() => {
+    try { return localStorage.getItem("bingo_voice_muted") !== "true"; } catch { return true; }
+  });
   const [music, setMusic] = useState(false);
   const [current, setCurrent] = useState<number | null>(null);
   const voicePlayer = useRef<BingoVoicePlayer>(callerVoice);
@@ -59,6 +61,11 @@ export default function GameBoard() {
   // starts instantly inside its five-second window.
   useEffect(() => {
     if (voice) voicePlayer.current?.preloadAll();
+  }, [voice]);
+
+  // Remember the mute choice across rounds, like the reference implementation.
+  useEffect(() => {
+    try { localStorage.setItem("bingo_voice_muted", String(!voice)); } catch { /* storage can be blocked */ }
   }, [voice]);
 
   // Mobile WebViews only allow media that was first started inside a user
