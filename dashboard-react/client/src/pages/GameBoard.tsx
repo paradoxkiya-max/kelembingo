@@ -10,7 +10,7 @@ import { etb } from "@/lib/format";
 import { cardValues, fallbackCartela, isValidCartela } from "@/lib/cartelaFallback";
 import { Switch } from "@/components/ui/switch";
 import { WinnerAnnouncement, type WinnerAnnouncementData } from "@/components/player/WinnerAnnouncement";
-import { BingoVoicePlayer } from "@/lib/bingoVoice";
+import { BingoVoicePlayer, callerVoice } from "@/lib/bingoVoice";
 
 const letters = ["B", "I", "N", "G", "O"];
 const colors = ["#3B82F6", "#8B5CF6", "#D946EF", "#10B981", "#F97316"];
@@ -36,8 +36,7 @@ export default function GameBoard() {
   const [voice, setVoice] = useState(true);
   const [music, setMusic] = useState(false);
   const [current, setCurrent] = useState<number | null>(null);
-  const voicePlayer = useRef<BingoVoicePlayer | null>(null);
-  if (voicePlayer.current === null) voicePlayer.current = new BingoVoicePlayer();
+  const voicePlayer = useRef<BingoVoicePlayer>(callerVoice);
 
   // WinnerAnnouncement renders the authoritative server payout as PRIZE PER WINNER.
   const [winnerAnnouncement, setWinnerAnnouncement] = useState<(WinnerAnnouncementData & { key: string }) | null>(null);
@@ -63,14 +62,14 @@ export default function GameBoard() {
   }, [voice]);
 
   // Mobile WebViews only allow media that was first started inside a user
-  // gesture. The game screen always follows a tap, so unlock on the first one.
+  // gesture. Keep listening until the unlock actually succeeds.
   useEffect(() => {
     const unlock = () => voicePlayer.current?.unlock();
-    window.addEventListener("pointerdown", unlock, { once: true, capture: true });
-    window.addEventListener("keydown", unlock, { once: true, capture: true });
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
     return () => {
-      window.removeEventListener("pointerdown", unlock, { capture: true });
-      window.removeEventListener("keydown", unlock, { capture: true });
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
     };
   }, []);
 

@@ -206,16 +206,20 @@ describe("bingo caller voice", () => {
     expect(played[0].startsWith("data:audio/wav;base64,")).toBe(true);
   });
 
-  it("preloads all 75 calls and the win clip exactly once", () => {
-    installAudioMocks();
+  it("preloads all 75 calls and the win clip through the HTTP cache", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", (path: string) => {
+      fetched.push(path);
+      return Promise.resolve({ ok: true });
+    });
     const player = new BingoVoicePlayer();
     player.preloadAll();
     player.preloadAll();
+    await vi.waitFor(() => expect(fetched).toHaveLength(76));
 
-    expect(audioInstances.size).toBe(76);
-    expect(audioInstances.has(bingoCallAudioPath(1))).toBe(true);
-    expect(audioInstances.has(bingoCallAudioPath(75))).toBe(true);
-    expect(audioInstances.has(bingoWinAudioPath())).toBe(true);
-    expect(played).toEqual([]);
+    expect(new Set(fetched).size).toBe(76);
+    expect(fetched).toContain(bingoCallAudioPath(1));
+    expect(fetched).toContain(bingoCallAudioPath(75));
+    expect(fetched).toContain(bingoWinAudioPath());
   });
 });

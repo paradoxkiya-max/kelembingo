@@ -63,23 +63,54 @@ export class BingoVoicePlayer {
   private finishActive: (() => void) | null = null;
   private generation = 0;
   private unlocked = false;
+  private unlocking = false;
   private unlockAudio: HTMLAudioElement | null = null;
+  private preloadRequested = new Set<string>();
+  private preloadQueue: string[] = [];
+  private preloading = false;
 
   enqueueNumber(number: number): Promise<void> {
     return this.enqueue(bingoCallAudioPath(number), "call");
   }
 
   /**
-   * Fetch every call clip (and the win jingle) once so a call starts
-   * instantly instead of downloading inside its five-second window.
-   * Idempotent: the audio cache means a second call does no work.
+   * Download every clip into the browser's HTTP cache ahead of time, so a
+   * call never spends its five-second window on the network. This is the same
+   * mechanism images use: the bytes are fetched once and reused by the audio
+   * element when the number is called. Safe to call from several screens.
    */
   preloadAll(): void {
-    if (typeof Audio === "undefined") return;
     for (let number = 1; number <= BINGO_NUMBER_COUNT; number += 1) {
-      this.getAudio(bingoCallAudioPath(number));
+      this.queuePreload(bingoCallAudioPath(number));
     }
-    this.getAudio(bingoWinAudioPath());
+    this.queuePreload(bingoWinAudioPath());
+  }
+
+  private queuePreload(path: string): void {
+    if (this.preloadRequested.has(path)) return;
+    this.preloadRequested.add(path);
+    this.preloadQueue.push(path);
+    void this.pumpPreload();
+  }
+
+  private async pumpPreload(): Promise<void> {
+    if (this.preloading || typeof fetch !== "function") return;
+    this.preloading = true;
+    try {
+      // One at a time: warming must never compete with the round's own requests.
+      while (this.preloadQueue.length) {
+        const path = this.preloadQueue.shift()!;
+        try {
+          const response = await fetch(path, { cache: "force-cache" });
+          if (!response.ok) this.preloadRequested.delete(path);
+        } catch {
+          // A missing clip is reported when it is played; never break the game.
+          this.preloadRequested.delete(path);
+        }
+      }
+    } finally {
+      this.preloading = false;
+    }
   }
 
   /** Play the win jingle after the calls that are already queued. */
@@ -90,17 +121,23 @@ export class BingoVoicePlayer {
   /**
    * Call from a user gesture before the first call. Mobile WebViews refuse
    * media that was never started inside a gesture; this silent clip is that
-   * first start. Safe to call repeatedly.
+   * first start. Safe to call repeatedly - it retries until it succeeds.
    */
   unlock(): void {
-    if (this.unlocked || typeof Audio === "undefined") return;
-    this.unlocked = true;
+    if (this.unlocked || this.unlocking || typeof Audio === "undefined") return;
+    this.unlocking = true;
     // Keep a reference: a collected element can cancel the unlock.
     this.unlockAudio = new Audio(SILENT_WAV);
-    void this.unlockAudio.play().catch(() => {
-      this.unlocked = false;
-      this.unlockAudio = null;
-    });
+    void this.unlockAudio.play()
+      .then(() => {
+        this.unlocked = true;
+        this.unlocking = false;
+      })
+      .catch(() => {
+        // A gesture that still gets blocked must not end the attempts.
+        this.unlocking = false;
+        this.unlockAudio = null;
+      });
   }
 
   whenIdle(): Promise<void> {
@@ -252,3 +289,9 @@ export class BingoVoicePlayer {
     });
   }
 }
+
+/**
+ * One caller for the whole app: the selection screen warms the clips and the
+ * game screen plays them without downloading again.
+ */
+export const callerVoice = new BingoVoicePlayer();

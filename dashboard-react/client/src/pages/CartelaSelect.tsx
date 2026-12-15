@@ -6,6 +6,7 @@ import { playerApi, type Cartela, type Round } from "@/lib/gateway";
 import { walletValue } from "@/lib/format";
 import { cardValues, fallbackCartela, isValidCartela } from "@/lib/cartelaFallback";
 import { observeCartelaPool, observeRound } from "@/lib/realtime";
+import { callerVoice } from "@/lib/bingoVoice";
 
 const VALID_STAKES = [10, 20];
 const MAX_CARTELAS = 2;
@@ -113,6 +114,12 @@ export default function CartelaSelect() {
   const [transitioning, setTransitioning] = useState(false);
   const [error, setError] = useState("");
   const [activePreview, setActivePreview] = useState<number | null>(null);
+
+  // Warm the caller clips while the player is still choosing cards, so the
+  // first number of the round starts instantly instead of downloading.
+  useEffect(() => {
+    callerVoice.preloadAll();
+  }, []);
 
   const roundRef = useRef<Round | null>(null);
   const selectedRef = useRef<number[]>([]);
