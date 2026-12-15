@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 
 GAME_BOT_COMMANDS = (
     BotCommand("start", "Start the bot and open the menu"),
+    BotCommand("language", "Choose your language"),
     BotCommand("play", "Play Bingo"),
     BotCommand("register", "Register your account"),
     BotCommand("balance", "Check your balance"),

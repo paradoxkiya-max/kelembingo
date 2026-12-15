@@ -1197,6 +1197,15 @@ async def handle_language_menu(update: Update, context: ContextTypes.DEFAULT_TYP
     await query.message.reply_text(choose.get(language, "🌐 Select your language:"), reply_markup=_language_keyboard(language))
 
 
+async def handle_language_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    language = _user_language(update)
+    choose = {"am": "🌐 ቋንቋዎን ይምረጡ፦", "om": "🌐 Afaan kee filadhu:", "so": "🌐 Dooro luqaddaada:", "ti": "🌐 ቋንቋኻ ምረጽ:"}
+    await update.effective_message.reply_text(
+        choose.get(language, "🌐 Select your language:"),
+        reply_markup=_language_keyboard(language),
+    )
+
+
 async def handle_language_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     language = query.data.removeprefix("language_")
@@ -1632,6 +1641,7 @@ def create_application():
     app.add_handler(CallbackQueryHandler(handle_support, pattern="^menu_support$"))
     app.add_handler(CallbackQueryHandler(handle_menu_back, pattern="^menu_back$"))
     app.add_handler(CallbackQueryHandler(handle_language_menu, pattern="^menu_language$"))
+    app.add_handler(CommandHandler("language", handle_language_command))
     app.add_handler(CallbackQueryHandler(handle_language_choice, pattern="^language_(en|am|om|so|ti)$"))
     app.add_handler(CallbackQueryHandler(subscription_verify, pattern="^subscription_verify$"))
     app.add_handler(CallbackQueryHandler(subscription_why, pattern="^subscription_why$"))
