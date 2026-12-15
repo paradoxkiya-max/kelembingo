@@ -917,7 +917,7 @@ async def _game_loop(round_id: str):
 
             called_now = rd_after.get('called_numbers', [])
             players = rd_after.get('players', {})
-            player_cartelas = await asyncio.to_thread(engine.build_player_cartelas, players)
+            player_cartelas = await asyncio.to_thread(engine.build_player_cartelas, players, round_id)
             winner_entries = await asyncio.to_thread(engine.evaluate_winners, player_cartelas, called_now)
             chosen_winner = None
             completion_reason = None

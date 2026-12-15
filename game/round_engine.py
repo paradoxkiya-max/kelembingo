@@ -238,6 +238,49 @@ class RoundEngine:
         _CARTELA_CACHE[key] = flat
         return flat
 
+    def _prime_card_cache(self, numbers) -> None:
+        """Warm _CARTELA_CACHE for many cards with one batched query.
+
+        Resolving cards one by one costs one database roundtrip each, which on a
+        remote database is hundreds of milliseconds. A round with 40 cards would
+        spend seconds before its first number is called, long enough to miss the
+        call cadence. A single ``number in (...)`` query fills the cache instead;
+        cards that are absent or stale are still served by the canonical
+        generator through _card_flat.
+        """
+        wanted = []
+        for value in numbers or ():
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= number <= TOTAL_CARTELAS:
+                continue
+            if str(number) not in _CARTELA_CACHE:
+                wanted.append(number)
+        if not wanted:
+            return
+        wanted = sorted(set(wanted))
+        try:
+            if len(wanted) == TOTAL_CARTELAS:
+                docs = list(self.master_ref.get())
+            else:
+                docs = list(self.master_ref.where('number', 'in', wanted).get())
+        except Exception as exc:
+            # The per-card fallback still resolves everything correctly, just
+            # with more roundtrips.
+            logger.warning(f"[RoundEngine] bulk cartela warm-up failed: {exc}")
+            return
+        for doc in docs:
+            data = doc.to_dict() or {}
+            try:
+                number = int(data.get('number') or doc.id)
+            except (TypeError, ValueError):
+                continue
+            flat = data.get('cartela') or []
+            if self.cartela_layout_current(data) and len(flat) == GRID_SIZE:
+                _CARTELA_CACHE[str(number)] = flat
+
     def _retire_cartela_documents(self, doc_ids) -> int:
         """Delete documents that are not part of the canonical 1..500 set."""
         removed = 0
@@ -605,6 +648,13 @@ class RoundEngine:
                 return cached[1]
 
         player_cartelas = {}
+        # One batched query fills the cache for every card in play; without it a
+        # cold build costs a roundtrip per card.
+        self._prime_card_cache(
+            cnum
+            for p_info in (players or {}).values()
+            for cnum in ((p_info or {}).get('cartelas') or [])
+        )
         for uid_str, p_info in (players or {}).items():
             entries = []
             for cnum in (p_info or {}).get('cartelas', []):
@@ -836,6 +886,50 @@ class RoundEngine:
         """
         return await asyncio.to_thread(self._call_number_sync, round_id)
 
+    def _phase1_state(self, player_cartelas: Dict[str, List[dict]],
+                      called_set: set) -> dict:
+        """Summarize what each candidate number would do in Phase 1.
+
+        Returns three things, all computed once per card instead of once per
+        candidate number:
+
+        ``completions`` — numbers that would complete a line for some card, so
+        they must not be called while Phase 1 is running;
+        ``remaining``/``closest`` — the closest pattern's uncalled count per card
+        and the numbers that would reduce it, used to score suspense.
+        """
+        remaining_counts = []
+        closest_numbers = []
+        completions = set()
+        already_complete = False
+        for cartelas in player_cartelas.values():
+            for entry in cartelas:
+                patterns = self._entry_patterns(entry)
+                if not patterns:
+                    continue
+                remaining = [
+                    [n for n in pattern if n not in called_set]
+                    for pattern in patterns
+                ]
+                best = min(len(left) for left in remaining)
+                if best <= 0:
+                    already_complete = True
+                    continue
+                closest = set()
+                for left in remaining:
+                    if len(left) == best:
+                        closest.update(left)
+                    if len(left) == 1:
+                        completions.add(left[0])
+                remaining_counts.append(best)
+                closest_numbers.append(closest)
+        return {
+            'remaining': remaining_counts,
+            'closest': closest_numbers,
+            'completions': completions,
+            'already_complete': already_complete,
+        }
+
     def _call_number_sync(self, round_id: str) -> Optional[int]:
         """Call a random safe number, then complete one random target card.
 
@@ -888,16 +982,18 @@ class RoundEngine:
         # are mathematically required to finish within the 15–30 call window;
         # otherwise every cartela has a chance to look competitive.
         if next_call_index < game_target:
+            # Both loops below used to re-count every pattern for every
+            # candidate: O(75 x cards x patterns) per call, which costs seconds
+            # once a few hundred cartelas are in play. _phase1_state computes the
+            # same facts once per card instead.
+            state = self._phase1_state(player_cartelas, called_set)
+            entries_remaining = state['remaining']
+            entries_closest = state['closest']
+
             safe_candidates = []
-            for candidate in available:
-                simulated = called_set | {candidate}
-                if any(
-                    self._has_winner(self._entry_patterns(entry), simulated)
-                    for cartelas in player_cartelas.values()
-                    for entry in cartelas
-                ):
-                    continue
-                safe_candidates.append(candidate)
+            if not state['already_complete']:
+                completions = state['completions']
+                safe_candidates = [c for c in available if c not in completions]
 
             target_missing = [n for n in winning_pattern if n not in called_set]
             phase_two_slots = GAME_LENGTH_RANGE[1] - game_target + 1
@@ -915,20 +1011,11 @@ class RoundEngine:
             # non-repetitive and less visually predictive.
             scored = []
             for candidate in candidates:
-                simulated = called_set | {candidate}
                 progress = 0
-                for cartelas in player_cartelas.values():
-                    for entry in cartelas:
-                        before = min(
-                            sum(number not in called_set for number in pattern)
-                            for pattern in self._entry_patterns(entry)
-                        )
-                        after = min(
-                            sum(number not in simulated for number in pattern)
-                            for pattern in self._entry_patterns(entry)
-                        )
-                        if after < before:
-                            progress += 1 + max(0, 4 - after)
+                for best, closest in zip(entries_remaining, entries_closest):
+                    if candidate in closest:
+                        # One fewer number left, so score the tighter cards higher.
+                        progress += 1 + max(0, 4 - (best - 1))
                 scored.append((candidate, progress))
             if scored:
                 best_score = max(score for _, score in scored)
@@ -1009,6 +1096,7 @@ class RoundEngine:
         called = data.get('called_numbers', [])
         winning_cartelas = []
 
+        self._prime_card_cache(player_info.get('cartelas') or [])
         for cartela_num in player_info.get('cartelas', []):
             flat = self._card_flat(cartela_num)
             if not flat:
@@ -1027,6 +1115,7 @@ class RoundEngine:
             return []
         called_set = set(called_numbers or [])
         winning = []
+        self._prime_card_cache(player_info.get('cartelas') or [])
         for cartela_num in player_info.get('cartelas', []) or []:
             flat = self._card_flat(cartela_num)
             if not flat:

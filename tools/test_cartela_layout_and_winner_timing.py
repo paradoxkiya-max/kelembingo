@@ -215,7 +215,82 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     assert len(list(db.collection("cartelas_master").get())) == 500, "repair emptied the pool"
     assert engine.layout_status()["status"] == "current"
 
-    # ── 7. Reserved stake for a selection that never joined is refunded ──
+    # ── 7. Phase 1's precomputed state must match a brute-force scan ──
+    # _call_number_sync scores candidates from per-card summaries to stay fast
+    # with hundreds of cartelas. This pins those summaries to the naive
+    # definition so the speed-up can never quietly change what gets called.
+    from game.round_engine import BINGO_NUMBERS
+
+    for trial in range(25):
+        sample_players = {
+            str(uid): {
+                "name": f"P{uid}",
+                "cartelas": random.sample(range(1, 501), random.randint(1, 2)),
+                "joined_at": f"2026-01-01T00:00:{uid:02d}+00:00",
+            }
+            for uid in range(1, random.randint(2, 8))
+        }
+        engine._invalidate_cartela_caches()
+        sample_cards = asyncio.run(
+            asyncio.to_thread(engine.build_player_cartelas, sample_players)
+        )
+        called = set(random.sample(BINGO_NUMBERS, random.randint(0, 30)))
+        available = [n for n in BINGO_NUMBERS if n not in called]
+        state = engine._phase1_state(sample_cards, called)
+
+        # completions must be exactly the numbers whose call creates a winner;
+        # if a line is already complete, Phase 1 rejects every candidate instead.
+        brute_completions = set()
+        any_complete = False
+        for cartelas in sample_cards.values():
+            for entry in cartelas:
+                if engine._has_winner(engine._entry_patterns(entry), called):
+                    any_complete = True
+        if any_complete:
+            assert state["already_complete"] is True, trial
+        else:
+            for candidate in available:
+                simulated = called | {candidate}
+                if any(
+                    engine._has_winner(engine._entry_patterns(entry), simulated)
+                    for cartelas in sample_cards.values()
+                    for entry in cartelas
+                ):
+                    brute_completions.add(candidate)
+            assert state["already_complete"] is False, trial
+            assert state["completions"] == brute_completions, (
+                trial,
+                state["completions"] ^ brute_completions,
+            )
+
+        # closest/remaining must reproduce the naive before/after progress score
+        entries = [
+            entry
+            for cartelas in sample_cards.values()
+            for entry in cartelas
+            if engine._entry_patterns(entry)
+        ]
+        for candidate in available[:12]:
+            simulated = called | {candidate}
+            expected = 0
+            for entry in entries:
+                before = min(
+                    sum(n not in called for n in pattern)
+                    for pattern in engine._entry_patterns(entry)
+                )
+                after = min(
+                    sum(n not in simulated for n in pattern)
+                    for pattern in engine._entry_patterns(entry)
+                )
+                if before > 0 and after < before:
+                    expected += 1 + max(0, 4 - after)
+            actual = 0
+            for best, closest in zip(state["remaining"], state["closest"]):
+                if candidate in closest:
+                    actual += 1 + max(0, 4 - (best - 1))
+            assert actual == expected, (trial, candidate, actual, expected)
+
+    # ── 8. Reserved stake for a selection that never joined is refunded ──
     from settlement import release_orphan_reservations
 
     db.collection("users").document("refund-1").set({"play_wallet": 10.0})
