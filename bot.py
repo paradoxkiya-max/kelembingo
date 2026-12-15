@@ -733,7 +733,16 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     # Keep this quick duplicate check for a friendly response, but the shared
     # creator below is the authoritative atomic check for concurrent requests.
-    dup = db.collection('deposits').where('transactionId', '==', txn_number).limit(1).get()
+    try:
+        dup = db.collection('deposits').where('transactionId', '==', txn_number).limit(1).get()
+    except Exception:
+        logger.exception("Could not check duplicate deposit transaction for user_id=%s", uid)
+        await _remove_processing_message(processing_message)
+        await update.effective_message.reply_text(
+            _payment_text(update, 'deposit_submit_failed', db),
+            reply_markup=MAIN_KEYBOARD,
+        )
+        return ConversationHandler.END
     if dup:
         await _remove_processing_message(processing_message)
         await update.effective_message.reply_text(_payment_text(update, 'deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
@@ -754,10 +763,25 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
         'adminNote': '',
     }
     from settlement import create_deposit
-    created = create_deposit(db, deposit_data)
+    try:
+        created = create_deposit(db, deposit_data)
+    except Exception:
+        logger.exception(
+            "Deposit creation failed for user_id=%s method=%s",
+            uid,
+            deposit_data.get("paymentMethod", "telebirr"),
+        )
+        await _remove_processing_message(processing_message)
+        await update.effective_message.reply_text(
+            _payment_text(update, 'deposit_submit_failed', db),
+            reply_markup=MAIN_KEYBOARD,
+        )
+        return ConversationHandler.END
     if not created.get("ok"):
         await _remove_processing_message(processing_message)
-        await update.effective_message.reply_text(_payment_text(update, 'deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
+        error_key = 'deposit_duplicate_txn' if created.get("error") == "duplicate_txn" else 'deposit_submit_failed'
+        logger.warning("Deposit creation rejected for user_id=%s: %s", uid, created.get("error"))
+        await update.effective_message.reply_text(_payment_text(update, error_key, db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
     deposit_id = created["deposit_id"]
 

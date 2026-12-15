@@ -57,6 +57,7 @@ async def deposits(update: Update, context: ContextTypes.DEFAULT_TYPE):
             first_name=d.get('firstName', '?'),
             username=d.get('username', '?'),
             telebirr_name=d.get('telebirrName', 'N/A'),
+            payment_method=str(d.get('paymentMethod', 'telebirr')).upper(),
             amount=d.get('amount', 0),
             transaction_id=d.get('transactionId', 'N/A'),
             deposit_id=did,

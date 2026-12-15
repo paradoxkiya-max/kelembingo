@@ -9,10 +9,15 @@ from handlers.bot_content import DEFAULTS, LOCALE_DEFAULTS, AMHARIC_DEFAULTS, ge
 
 bot = (ROOT / "bot.py").read_text(encoding="utf-8")
 admin = (ROOT / "dashboard-react/client/src/pages/admin/AdminDashboard.tsx").read_text(encoding="utf-8")
+gateway = (ROOT / "gateway_client.py").read_text(encoding="utf-8")
+api = (ROOT / "api/admin_api.py").read_text(encoding="utf-8")
 
 assert "CopyTextButton" in bot
 assert "deposit_method_telebirr" in bot and "deposit_method_cbe" in bot
 assert "'paymentMethod': context.user_data.get('deposit_method', 'telebirr')" in bot
+assert '"paymentMethod": "payment_method"' in gateway
+assert "payment_method: str = \"telebirr\"" in api
+assert "'deposit_submit_failed'" in bot
 assert "deposit_cbe_account_number" in admin
 
 required = ("deposit_choose_method", "deposit_send_cbe", "deposit_cbe_unconfigured")

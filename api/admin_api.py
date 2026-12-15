@@ -2086,6 +2086,7 @@ async def _notify_admin_deposit_web(deposit_data: dict, deposit_id: str):
             first_name=deposit_data.get('firstName', 'Unknown'),
             username=deposit_data.get('username', ''),
             telebirr_name=deposit_data.get('telebirrName', 'N/A'),
+            payment_method=str(deposit_data.get('paymentMethod', 'telebirr')).upper(),
             amount=deposit_data.get('amount', 0),
             transaction_id=deposit_data.get('transactionId', 'N/A'),
             deposit_id=deposit_id,
@@ -2158,6 +2159,7 @@ class InternalDepositCreateRequest(BaseModel):
     username: str = ""
     first_name: str = ""
     telebirr_name: str = ""
+    payment_method: str = "telebirr"
     amount: float
     transaction_id: str
     sender_name: str = "Unknown"
@@ -2287,6 +2289,7 @@ async def internal_create_deposit(req: InternalDepositCreateRequest, request: Re
         "username": req.username,
         "firstName": req.first_name,
         "telebirrName": req.telebirr_name,
+        "paymentMethod": req.payment_method,
         "amount": req.amount,
         "transactionId": req.transaction_id.strip(),
         "senderName": req.sender_name,

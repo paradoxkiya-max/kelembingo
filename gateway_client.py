@@ -251,6 +251,7 @@ _GATEWAY_FIELD_ALIASES = {
     "userId": "user_id",
     "firstName": "first_name",
     "telebirrName": "telebirr_name",
+    "paymentMethod": "payment_method",
     "transactionId": "transaction_id",
     "senderName": "sender_name",
     "idempotencyKey": "idempotency_key",
