@@ -1,10 +1,14 @@
 export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 export const BINGO_CALL_INTERVAL_MS = 5_000;
-export const BETWEEN_CALLS_GAP_MS = 250;
 
 const AUDIO_CLIP_TIMEOUT_MS = 4_000;
 const CLIP_RETRY_DELAY_MS = 120;
+// A failed clip is only retried when it failed quickly; retrying a clip that
+// played for seconds would restart audible speech.
+const FAST_FAILURE_MS = 1_000;
+// Keep this much room between a retried clip and the next call's slot.
+const RETRY_HEADROOM_MS = 620;
 
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
@@ -29,62 +33,124 @@ export function bingoWinAudioPath(): string {
   return "/sounds/bingowin.mp3";
 }
 
-/** Plays the prerecorded caller voice: one complete announcement per number. */
+type ClipKind = "call" | "win";
+
+interface QueuedClip {
+  path: string;
+  kind: ClipKind;
+  generation: number;
+  dropped: boolean;
+  resolve: () => void;
+}
+
+/**
+ * Plays the prerecorded caller voice, strictly on the call cadence.
+ *
+ * The server calls one number every five seconds. This player keeps starts on
+ * that grid: a call never begins before its slot, a clip still playing when
+ * its successor's slot arrives is cut, and a backlog is never replayed - the
+ * newest call supersedes any that are still waiting, so the voice always
+ * announces the number the board is showing instead of drifting behind it.
+ */
 export class BingoVoicePlayer {
   private readonly audioCache = new Map<string, HTMLAudioElement>();
-  private queue: Promise<void> = Promise.resolve();
+  private pending: QueuedClip[] = [];
+  private idleResolvers: (() => void)[] = [];
+  private pumping = false;
   private activeAudio: HTMLAudioElement | null = null;
   private finishActive: (() => void) | null = null;
   private generation = 0;
-  private lastCallStartedAt = 0;
+  // Epoch ms of the next free call slot; 0 means "not anchored yet".
+  private nextSlotAt = 0;
 
   constructor(private readonly callIntervalMs = BINGO_CALL_INTERVAL_MS) {}
 
   enqueueNumber(number: number): Promise<void> {
-    const path = bingoCallAudioPath(number);
-    const generation = this.generation;
-    // Start the fetch now; playback still waits for the call cadence.
-    if (typeof Audio !== "undefined") this.getAudio(path);
-    this.queue = this.queue
-      .then(async () => {
-        if (generation !== this.generation) return;
-        const waitForCadence = this.lastCallStartedAt + this.callIntervalMs - Date.now();
-        if (waitForCadence > 0) await this.wait(waitForCadence, generation);
-        if (generation !== this.generation) return;
-        this.lastCallStartedAt = Date.now();
-        await this.playClipWithRetry(path, generation);
-        if (generation !== this.generation) return;
-        await this.wait(BETWEEN_CALLS_GAP_MS, generation);
-      })
-      .catch(() => undefined);
-    return this.queue;
+    return this.enqueue(bingoCallAudioPath(number), "call");
   }
 
-  /** Play the win jingle after any call that is still being announced. */
+  /** Play the win jingle as soon as the call that is playing finishes. */
   playWin(): Promise<void> {
-    const generation = this.generation;
-    this.queue = this.queue
-      .then(async () => {
-        if (generation !== this.generation) return;
-        await this.playClip(bingoWinAudioPath(), generation);
-      })
-      .catch(() => undefined);
-    return this.queue;
+    return this.enqueue(bingoWinAudioPath(), "win");
   }
 
   whenIdle(): Promise<void> {
-    return this.queue;
+    if (!this.pumping && this.pending.length === 0) return Promise.resolve();
+    return new Promise((resolve) => this.idleResolvers.push(resolve));
   }
 
   stop(): void {
     this.generation += 1;
-    this.lastCallStartedAt = 0;
+    this.nextSlotAt = 0;
+    const waiting = this.pending;
+    this.pending = [];
+    for (const clip of waiting) clip.resolve();
     this.finishActive?.();
     this.activeAudio?.pause();
     if (this.activeAudio) this.activeAudio.currentTime = 0;
     this.activeAudio = null;
     this.finishActive = null;
-    this.queue = Promise.resolve();
+  }
+
+  private enqueue(path: string, kind: ClipKind): Promise<void> {
+    const generation = this.generation;
+    // Start the fetch now; playback still waits for its slot.
+    if (typeof Audio !== "undefined") this.getAudio(path);
+    // Anything still waiting is already stale: a win outranks every call and
+    // a newer call outranks older ones. Resolve them so no caller hangs.
+    for (const waiting of this.pending) {
+      if (kind === "win" || waiting.kind === "call") waiting.dropped = true;
+    }
+    return new Promise((resolve) => {
+      this.pending.push({ path, kind, generation, dropped: false, resolve });
+      void this.pump();
+    });
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.pending.length) {
+        const clip = this.pending.shift()!;
+        if (clip.dropped || clip.generation !== this.generation) {
+          clip.resolve();
+          continue;
+        }
+
+        let deadline: number | undefined;
+        if (clip.kind === "call") {
+          const now = Date.now();
+          // More than one interval late means the process stalled (tab
+          // suspended, socket gap). Re-anchor to now instead of bursting
+          // through the backlog to catch up.
+          if (this.nextSlotAt && now > this.nextSlotAt + this.callIntervalMs) {
+            this.nextSlotAt = now;
+          }
+          const startAt = Math.max(now, this.nextSlotAt);
+          if (startAt > now) await this.wait(startAt - now, clip.generation);
+          if (clip.generation !== this.generation) {
+            clip.resolve();
+            continue;
+          }
+          this.nextSlotAt = Math.max(startAt, Date.now()) + this.callIntervalMs;
+          // A zero interval means "no cadence" (tests): there is no slot to
+          // protect, so the clip gets its full timeout instead of a deadline
+          // that has already passed.
+          deadline = this.callIntervalMs > 0 ? this.nextSlotAt : undefined;
+        }
+
+        await this.playClipWithRetry(clip.path, clip.generation, deadline);
+        clip.resolve();
+      }
+    } finally {
+      this.pumping = false;
+      if (this.pending.length === 0) {
+        const waiting = this.idleResolvers;
+        this.idleResolvers = [];
+        for (const resolve of waiting) resolve();
+      }
+    }
   }
 
   private getAudio(path: string): HTMLAudioElement {
@@ -98,21 +164,32 @@ export class BingoVoicePlayer {
     return audio;
   }
 
-  private async playClipWithRetry(path: string, generation: number): Promise<boolean> {
-    const played = await this.playClip(path, generation);
+  private async playClipWithRetry(
+    path: string,
+    generation: number,
+    deadline?: number,
+  ): Promise<boolean> {
+    const startedAt = Date.now();
+    const played = await this.playClip(path, generation, deadline);
     if (played || generation !== this.generation || typeof Audio === "undefined" || typeof window === "undefined") {
       return played;
+    }
+    // Retrying a clip that already ran for seconds would restart audible
+    // speech; only quick failures get a second attempt.
+    if (Date.now() - startedAt > FAST_FAILURE_MS) return false;
+    if (deadline !== undefined && deadline - Date.now() < CLIP_RETRY_DELAY_MS + RETRY_HEADROOM_MS) {
+      return false;
     }
 
     // A fresh element forces mobile WebViews to retry transient media/decode failures.
     this.audioCache.delete(path);
     await this.wait(CLIP_RETRY_DELAY_MS, generation);
     if (generation !== this.generation) return false;
-    return this.playClip(path, generation);
+    return this.playClip(path, generation, deadline);
   }
 
-  /** Returns false if the browser rejects, errors, or stalls on a clip. */
-  private playClip(path: string, generation: number): Promise<boolean> {
+  /** Returns false if the browser rejects, errors, stalls, or runs out of slot. */
+  private playClip(path: string, generation: number, deadline?: number): Promise<boolean> {
     if (typeof Audio === "undefined" || typeof window === "undefined" || generation !== this.generation) {
       return Promise.resolve(false);
     }
@@ -148,7 +225,16 @@ export class BingoVoicePlayer {
       this.finishActive = cancel;
       audio.addEventListener("ended", onEnded, { once: true });
       audio.addEventListener("error", onError, { once: true });
-      timeout = window.setTimeout(() => finish(false), AUDIO_CLIP_TIMEOUT_MS);
+
+      // The clip may never cross into the next call's slot.
+      const budget = deadline === undefined
+        ? AUDIO_CLIP_TIMEOUT_MS
+        : Math.min(AUDIO_CLIP_TIMEOUT_MS, deadline - Date.now() - 100);
+      if (budget <= 0) {
+        finish(false);
+        return;
+      }
+      timeout = window.setTimeout(() => finish(false), budget);
       try {
         void audio.play().catch(() => finish(false));
       } catch {
