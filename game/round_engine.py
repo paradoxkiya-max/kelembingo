@@ -977,10 +977,9 @@ class RoundEngine:
             latest_safe_target = GAME_LENGTH_RANGE[1] - len(winning_pattern)
             game_target = min(game_target, latest_safe_target)
 
-        # Phase 1: create broad, credible progress without allowing an early
-        # Bingo. Target-pattern numbers are deliberately delayed until they
-        # are mathematically required to finish within the 15–30 call window;
-        # otherwise every cartela has a chance to look competitive.
+        # Phase 1: draw uniformly from safe calls. Do not specially withhold
+        # the target pattern's numbers; doing so makes cards look conspicuously
+        # close while one specific number appears to be delayed.
         if next_call_index < game_target:
             # Do not score or favor numbers by card progress: that made calls
             # cluster around a column (as if the game were predicting a card).
@@ -1000,7 +999,7 @@ class RoundEngine:
             if forced_target:
                 candidates = [n for n in safe_candidates if n in winning_pattern]
             else:
-                candidates = [n for n in safe_candidates if n not in winning_pattern] or safe_candidates
+                candidates = safe_candidates
 
             # Select uniformly from eligible calls with the secure RNG. The
             # winner timing constraints still apply, but card-progress scoring
