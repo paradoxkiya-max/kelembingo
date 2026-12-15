@@ -108,12 +108,15 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("plays a burst in order without skipping", async () => {
+  it("caps a long burst so the voice cannot fall behind", async () => {
     const player = new BingoVoicePlayer();
     const numbers = [2, 17, 32, 47, 62];
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
-    expect(harness.state.played).toEqual(numbers.map(bingoCallAudioPath));
+    // The clip that already started plus the newest three waiting calls.
+    expect(harness.state.played).toEqual(
+      [2, 32, 47, 62].map(bingoCallAudioPath),
+    );
     player.stop();
   });
 

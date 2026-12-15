@@ -239,9 +239,12 @@ export default function GameBoard() {
     const name = round.winner_name || round.players?.[winnerId]?.name || "Player";
     setWinnerAnnouncement({ key, name, cartelaNumber, payout: Number(round.prize_per_winner || 0), isSelf: winnerId === playerId });
     if (announcedWinner.current !== key) {
-      announcedWinner.current = key;
-      // The win jingle comes from the same sounds folder as the calls.
-      if (voice) void voicePlayer.current?.playWin();
+      // Only consume the win once it is actually played: if the voice is
+      // muted, unmuting on this screen still lets the jingle play.
+      if (voice) {
+        announcedWinner.current = key;
+        void voicePlayer.current?.playWin();
+      }
     }
   }, [navigate, playerId, round, roundId, selectionPath, voice]);
 

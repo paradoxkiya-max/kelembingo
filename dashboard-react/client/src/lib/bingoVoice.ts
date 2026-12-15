@@ -5,6 +5,9 @@ export const BINGO_NUMBER_COUNT = 75;
 
 // How long a clip may stay silent or stuck before the queue moves on.
 const STALL_TIMEOUT_MS = 4_000;
+// How many calls may wait behind the one playing. After a long freeze the
+// voice follows recent numbers instead of announcing minutes-old history.
+const MAX_WAITING_CALLS = 3;
 // Silent clip: playing it inside a gesture activates the audio context.
 const SILENT_MP3 =
   "data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA//////////////////////////////////////////////////////////////////8AAAA8TEFNRTMuOThyAc0AAAAAAAAAABSAJAJAQgAAgAAAA8AAB+0BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//uQxAAAAANIAAAAAgAAAAA";
@@ -62,6 +65,7 @@ export class BingoVoicePlayer {
   private activeFinish: (() => void) | null = null;
   private generation = 0;
   private unlocked = false;
+  private unlocking = false;
 
   constructor() {
     this.winClip = new Howl({
@@ -93,15 +97,30 @@ export class BingoVoicePlayer {
   /**
    * Call from a user gesture before the first call. WebViews refuse audio
    * that was never started inside a gesture; resuming the context and playing
-   * a silent clip is the activation they accept. Safe to call repeatedly.
+   * a silent clip is the activation they accept. Safe to call repeatedly: it
+   * only counts as unlocked once the clip actually starts.
    */
   unlock(): void {
-    if (this.unlocked) return;
+    if (this.unlocked || this.unlocking) return;
+    this.unlocking = true;
     try {
       if (Howler.ctx && Howler.ctx.state !== "running") void Howler.ctx.resume();
-      new Howl({ src: [SILENT_MP3], volume: 0, preload: true }).play();
-      this.unlocked = true;
+      const silent = new Howl({
+        src: [SILENT_MP3],
+        volume: 0,
+        preload: true,
+        onplay: () => {
+          this.unlocked = true;
+          this.unlocking = false;
+        },
+        onplayerror: () => {
+          // A blocked gesture must not end the attempts.
+          this.unlocking = false;
+        },
+      });
+      silent.play();
     } catch {
+      this.unlocking = false;
       // Audio stays optional; the game never depends on it.
     }
   }
@@ -156,6 +175,13 @@ export class BingoVoicePlayer {
       const newestCall = calls[calls.length - 1];
       for (const waiting of this.pending) {
         if (waiting !== newestCall) waiting.dropped = true;
+      }
+    } else {
+      // Bound the backlog: a long freeze must not leave the voice minutes
+      // behind the board. The newest calls are kept.
+      const calls = this.pending.filter((clip) => clip.kind === "call");
+      for (let index = 0; index < calls.length + 1 - MAX_WAITING_CALLS; index += 1) {
+        calls[index].dropped = true;
       }
     }
     return new Promise((resolve) => {
