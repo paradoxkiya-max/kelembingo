@@ -10,6 +10,11 @@ const FAST_FAILURE_MS = 1_000;
 // Keep this much room between a retried clip and the next call's slot.
 const RETRY_HEADROOM_MS = 620;
 
+// 0.1 s of silence. Playing it inside a user gesture is what lets mobile
+// WebViews start the real clips later.
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=";
+
 export type BingoLetter = (typeof BINGO_LETTERS)[number];
 
 export function getBingoLetter(number: number): BingoLetter {
@@ -62,6 +67,10 @@ export class BingoVoicePlayer {
   private generation = 0;
   // Epoch ms of the next free call slot; 0 means "not anchored yet".
   private nextSlotAt = 0;
+  private waitingForSlot = false;
+  private winRequested = false;
+  private unlocked = false;
+  private unlockAudio: HTMLAudioElement | null = null;
 
   constructor(private readonly callIntervalMs = BINGO_CALL_INTERVAL_MS) {}
 
@@ -74,6 +83,22 @@ export class BingoVoicePlayer {
     return this.enqueue(bingoWinAudioPath(), "win");
   }
 
+  /**
+   * Call from a user gesture before the first call. Mobile WebViews refuse
+   * media that was never started inside a gesture; this silent clip is that
+   * first start. Safe to call repeatedly.
+   */
+  unlock(): void {
+    if (this.unlocked || typeof Audio === "undefined") return;
+    this.unlocked = true;
+    // Keep a reference: a collected element can cancel the unlock.
+    this.unlockAudio = new Audio(SILENT_WAV);
+    void this.unlockAudio.play().catch(() => {
+      this.unlocked = false;
+      this.unlockAudio = null;
+    });
+  }
+
   whenIdle(): Promise<void> {
     if (!this.pumping && this.pending.length === 0) return Promise.resolve();
     return new Promise((resolve) => this.idleResolvers.push(resolve));
@@ -82,6 +107,8 @@ export class BingoVoicePlayer {
   stop(): void {
     this.generation += 1;
     this.nextSlotAt = 0;
+    this.waitingForSlot = false;
+    this.winRequested = false;
     const waiting = this.pending;
     this.pending = [];
     for (const clip of waiting) clip.resolve();
@@ -96,10 +123,22 @@ export class BingoVoicePlayer {
     const generation = this.generation;
     // Start the fetch now; playback still waits for its slot.
     if (typeof Audio !== "undefined") this.getAudio(path);
-    // Anything still waiting is already stale: a win outranks every call and
-    // a newer call outranks older ones. Resolve them so no caller hangs.
-    for (const waiting of this.pending) {
-      if (kind === "win" || waiting.kind === "call") waiting.dropped = true;
+    if (kind === "win") {
+      // The round is over: keep only the newest waiting call (the winning
+      // number is the last one) and stop holding calls for their slot.
+      this.winRequested = true;
+      const calls = this.pending.filter((clip) => clip.kind === "call");
+      const newestCall = calls[calls.length - 1];
+      for (const waiting of this.pending) {
+        if (waiting !== newestCall) waiting.dropped = true;
+      }
+      if (this.waitingForSlot) this.finishActive?.();
+    } else {
+      // Anything still waiting is already stale: the newest call supersedes
+      // the older ones so the voice follows the board.
+      for (const waiting of this.pending) {
+        if (waiting.kind === "call") waiting.dropped = true;
+      }
     }
     return new Promise((resolve) => {
       this.pending.push({ path, kind, generation, dropped: false, resolve });
@@ -128,19 +167,29 @@ export class BingoVoicePlayer {
             this.nextSlotAt = now;
           }
           const startAt = Math.max(now, this.nextSlotAt);
-          if (startAt > now) await this.wait(startAt - now, clip.generation);
+          // Once a win is queued the cadence is irrelevant: announce the last
+          // call at once so the round can end.
+          if (startAt > now && !this.winRequested) {
+            // A win wakes this wait instead of leaving the last call behind.
+            this.waitingForSlot = true;
+            await this.wait(startAt - now, clip.generation);
+            this.waitingForSlot = false;
+          }
           if (clip.generation !== this.generation) {
             clip.resolve();
             continue;
           }
-          this.nextSlotAt = Math.max(startAt, Date.now()) + this.callIntervalMs;
+          // Anchor from the real start, not the planned one: after a win wake
+          // the clip starts early and the grid must follow it.
+          this.nextSlotAt = this.winRequested ? 0 : Date.now() + this.callIntervalMs;
           // A zero interval means "no cadence" (tests): there is no slot to
           // protect, so the clip gets its full timeout instead of a deadline
           // that has already passed.
-          deadline = this.callIntervalMs > 0 ? this.nextSlotAt : undefined;
+          deadline = this.callIntervalMs > 0 && !this.winRequested ? this.nextSlotAt : undefined;
         }
 
         await this.playClipWithRetry(clip.path, clip.generation, deadline);
+        if (clip.kind === "win") this.winRequested = false;
         clip.resolve();
       }
     } finally {

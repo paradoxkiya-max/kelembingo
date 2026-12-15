@@ -179,16 +179,46 @@ describe("bingo caller voice", () => {
     await Promise.all([first, second]);
   });
 
-  it("plays the win jingle after the active call and drops waiting ones", async () => {
+  it("keeps only the newest waiting call when the win arrives", async () => {
     installAudioMocks();
     const player = new BingoVoicePlayer();
     const call = player.enqueueNumber(2);
-    const waiting = player.enqueueNumber(17);
+    const older = player.enqueueNumber(17);
+    const newest = player.enqueueNumber(62);
     const win = player.playWin();
-    await Promise.all([call, waiting, win]);
+    await Promise.all([call, older, newest, win]);
 
-    expect(played).toEqual([bingoCallAudioPath(2), bingoWinAudioPath()]);
+    expect(played).toEqual([
+      bingoCallAudioPath(2), bingoCallAudioPath(62), bingoWinAudioPath(),
+    ]);
     player.stop();
+  });
+
+  it("announces the last call immediately and then the win, without waiting for a slot", async () => {
+    installAudioMocks();
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const player = new BingoVoicePlayer();
+    const first = player.enqueueNumber(2);
+    const last = player.enqueueNumber(17);
+    const win = player.playWin();
+
+    await Promise.all([first, last, win]);
+    expect(played).toEqual([
+      bingoCallAudioPath(2), bingoCallAudioPath(17), bingoWinAudioPath(),
+    ]);
+    expect(playTimes).toEqual([startedAt, startedAt, startedAt]);
+    player.stop();
+  });
+
+  it("unlocks media once, inside the first user gesture", () => {
+    installAudioMocks();
+    const player = new BingoVoicePlayer();
+    player.unlock();
+    player.unlock();
+
+    expect(played).toHaveLength(1);
+    expect(played[0].startsWith("data:audio/wav;base64,")).toBe(true);
   });
 
   it("stops the current clip and drops queued calls when disabled", async () => {

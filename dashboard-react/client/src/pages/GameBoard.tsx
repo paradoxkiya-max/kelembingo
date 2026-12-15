@@ -56,6 +56,18 @@ export default function GameBoard() {
     };
   }, []);
 
+  // Mobile WebViews only allow media that was first started inside a user
+  // gesture. The game screen always follows a tap, so unlock on the first one.
+  useEffect(() => {
+    const unlock = () => voicePlayer.current?.unlock();
+    window.addEventListener("pointerdown", unlock, { once: true, capture: true });
+    window.addEventListener("keydown", unlock, { once: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, []);
+
   useEffect(() => {
     previousCalled.current = null;
   }, [roundId]);
