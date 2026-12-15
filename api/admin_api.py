@@ -1205,6 +1205,78 @@ async def _migrate_cartela_layout_once():
     await _ensure_cartelas_ready()
 
 
+async def _settle_unpaid_rounds(include_recent: bool = False, limit: int = 25) -> int:
+    """Pay completed rounds whose payout transaction never ran.
+
+    A process can die between marking a round completed and crediting the
+    winner's wallet. The monitor only resumes *playing* rounds, so nothing else
+    would ever pay it. ``end_round`` is idempotent (``round-payout:<id>``), so
+    this is safe to run on every tick and from several instances at once.
+    """
+    def _read():
+        docs = list(
+            db.collection('rounds')
+            .where('status', '==', 'completed')
+            .where('payout_processed', '==', False)
+            .limit(limit)
+            .get()
+        )
+        if include_recent:
+            # Rounds completed before the flag was always written have no
+            # field at all, and an equality filter cannot match a missing
+            # value. Check the most recent completions once at startup.
+            seen = {doc.id for doc in docs}
+            recent = (db.collection('rounds')
+                      .where('status', '==', 'completed')
+                      .order_by('created_at', direction='DESCENDING')
+                      .limit(limit)
+                      .get())
+            for doc in recent:
+                if doc.id in seen:
+                    continue
+                data = doc.to_dict() or {}
+                if data.get('winners') and not data.get('payout_processed'):
+                    docs.append(doc)
+        return docs
+
+    try:
+        docs = await asyncio.to_thread(_read)
+    except Exception as exc:
+        logger.warning(f"[Monitor] unpaid-payout scan failed: {exc}")
+        return 0
+
+    paid = 0
+    for doc in docs:
+        data = doc.to_dict() or {}
+        try:
+            winner_ids = [int(w) for w in (data.get('winners') or [])]
+        except (TypeError, ValueError):
+            logger.error(f"[Monitor] round {doc.id} has malformed winners {data.get('winners')}")
+            continue
+        if not winner_ids:
+            continue
+        try:
+            result = await engine.end_round(doc.id, winner_ids)
+        except Exception as exc:
+            logger.error(f"[Monitor] payout repair failed for {doc.id}: {exc}")
+            continue
+        if isinstance(result, dict) and result.get('error'):
+            logger.error(f"[Monitor] payout repair rejected for {doc.id}: {result['error']}")
+            continue
+        paid += 1
+        logger.warning(f"[Monitor] settled missing payout for round {doc.id} winners={winner_ids}")
+        for uid in winner_ids:
+            try:
+                await broadcast_event('users', str(uid))
+            except Exception:
+                pass
+        try:
+            await broadcast_event('rounds', doc.id)
+        except Exception:
+            pass
+    return paid
+
+
 @app.on_event("startup")
 async def start_background_monitor():
     """Start round monitoring only after database initialization has completed."""
@@ -1270,6 +1342,11 @@ async def start_background_monitor():
                                       .document(rid).update({'next_number_at': stalled_now}))
                             _start_game_loop(doc.id)
 
+                    # Repair a payout that a crash left behind: the round is
+                    # completed with a winner but the wallet credit never
+                    # committed. Idempotent, so concurrent instances are safe.
+                    await _settle_unpaid_rounds()
+
                     # Retention: satisfy the idempotency and event tables stay
                     # bounded. Runs at most every six hours per process.
                     global _last_retention_run
@@ -1303,6 +1380,15 @@ async def start_background_monitor():
                 except Exception as e:
                     logger.warning(f"Error in background monitor: {e}")
                 await asyncio.sleep(5)
+
+        # One-time repair for payouts lost to a crash before the flag was
+        # always written; the monitor loop keeps checking the flagged ones.
+        try:
+            repaired = await _settle_unpaid_rounds(include_recent=True)
+            if repaired:
+                logger.warning(f"[Monitor] settled {repaired} unpaid round(s) at startup")
+        except Exception as exc:
+            logger.error(f"[Monitor] startup payout repair failed: {exc}")
 
         asyncio.create_task(_migrate_cartela_layout_once())
         asyncio.create_task(_monitor())

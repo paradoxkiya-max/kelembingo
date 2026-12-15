@@ -1207,6 +1207,10 @@ class RoundEngine:
                 'admin_profit': total_pool * ADMIN_CUT_RATIO,
                 'completion_reason': completion_reason,
                 'completed_at': now,
+                # The payout is a separate idempotent transaction. Writing the
+                # flag explicitly (false) means a crash in between is visible
+                # to the monitor's repair query instead of leaving no field.
+                'payout_processed': False,
             })
             return {
                 'ok': True,
