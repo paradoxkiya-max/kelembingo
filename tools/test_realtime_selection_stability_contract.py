@@ -10,6 +10,9 @@ assert "roundEventRevisionWatermarks" in realtime
 assert "function isStaleRoundMessage" in realtime
 assert "revision < previous" in realtime
 assert "if (isStaleRoundMessage(event, message)) return;" in realtime
+assert "let pendingConnect: (() => void) | null = null;" in realtime
+assert 'socket.off("connect", pendingConnect)' in realtime
+assert "pendingConnect = emit;" in realtime
 assert "warmedRoundCache" in gateway
 assert "function roundSelectionExpired" in gateway
 assert "!roundSelectionExpired(cached.round)" in gateway

@@ -110,27 +110,34 @@ class RoomManager {
     const playerToken = window.localStorage.getItem("kelembingo.playerToken");
     return new Promise<T>((resolve, reject) => {
       let settled = false;
+      let pendingConnect: (() => void) | null = null;
       const finishResolve = (value: T) => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
+        if (pendingConnect) socket.off("connect", pendingConnect);
         resolve(value);
       };
       const finishReject = (error: Error) => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
+        if (pendingConnect) socket.off("connect", pendingConnect);
         reject(error);
       };
       const timeout = window.setTimeout(() => finishReject(new Error("Realtime request timed out")), timeoutMs);
       const emit = () => {
+        pendingConnect = null;
         socket.emit(event, { ...payload, ...(playerToken ? { player_token: playerToken } : {}) }, (response: T) => {
           if (response && typeof response === "object") finishResolve(response);
           else finishReject(new Error("Invalid realtime response"));
         });
       };
       if (socket.connected) emit();
-      else socket.once("connect", emit);
+      else {
+        pendingConnect = emit;
+        socket.once("connect", emit);
+      }
     });
   }
 
