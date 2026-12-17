@@ -33,6 +33,14 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _payment_text(source, key, database=None, **kwargs):
+    """Return payment-flow copy in Amharic for users whose Telegram locale is Amharic."""
+    user = getattr(source, "effective_user", None) or getattr(source, "from_user", None)
+    language_code = str(getattr(user, "language_code", "") or "").lower()
+    language = "am" if language_code.startswith("am") else "en"
+    return get_bot_text(key, database if database is not None else db, language=language, **kwargs)
+
+
 async def _send_processing_message(message):
     """Acknowledge slower operations immediately without changing the final response."""
     try:
@@ -433,20 +441,20 @@ async def _show_deposit_flow_msg(update: Update, context: ContextTypes.DEFAULT_T
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(_payment_text(update, 'play_need_start', db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     # Check pending deposits limit
     pending = db.collection('deposits').where('userId', '==', str(uid)).where('status', '==', 'pending').get()
     if len(list(pending)) >= 3:
         await update.effective_message.reply_text(
-            get_bot_text('deposit_too_many', db),
+            _payment_text(update, 'deposit_too_many', db),
             reply_markup=MAIN_KEYBOARD,
         )
         return ConversationHandler.END
 
     await update.effective_message.reply_text(
-        get_bot_text('deposit_ask_name', db)
+        _payment_text(update, 'deposit_ask_name', db)
     )
     return DEPOSIT_TELEBIRR_NAME
 
@@ -456,31 +464,31 @@ async def _show_deposit_flow(query, context):
     u = await user_manager.get_user(uid)
     if not u:
         try:
-            await query.edit_message_text(get_bot_text('play_need_start', db))
+            await query.edit_message_text(_payment_text(query, 'play_need_start', db))
         except Exception:
-            await context.bot.send_message(chat_id=query.message.chat_id, text=get_bot_text('play_need_start', db))
+            await context.bot.send_message(chat_id=query.message.chat_id, text=_payment_text(query, 'play_need_start', db))
         return ConversationHandler.END
     pending = db.collection('deposits').where('userId', '==', str(uid)).where('status', '==', 'pending').get()
     if len(list(pending)) >= 3:
         try:
-            await query.edit_message_text(get_bot_text('deposit_too_many', db))
+            await query.edit_message_text(_payment_text(query, 'deposit_too_many', db))
         except Exception:
-            await context.bot.send_message(chat_id=query.message.chat_id, text=get_bot_text('deposit_too_many', db))
+            await context.bot.send_message(chat_id=query.message.chat_id, text=_payment_text(query, 'deposit_too_many', db))
         return ConversationHandler.END
 
     try:
-        await query.edit_message_text(get_bot_text('deposit_ask_name', db))
+        await query.edit_message_text(_payment_text(query, 'deposit_ask_name', db))
     except Exception:
         await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text=get_bot_text('deposit_ask_name', db)
+            text=_payment_text(query, 'deposit_ask_name', db)
         )
     return DEPOSIT_TELEBIRR_NAME
 
 
 async def deposit_telebirr_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data['telebirr_name'] = update.message.text.strip()
-    await update.effective_message.reply_text(get_bot_text('deposit_ask_amount', db))
+    await update.effective_message.reply_text(_payment_text(update, 'deposit_ask_amount', db))
     return DEPOSIT_AMOUNT
 
 
@@ -488,15 +496,15 @@ async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         amount = float(update.message.text.strip())
         if not math.isfinite(amount) or amount < 10:
-            await update.effective_message.reply_text(get_bot_text('deposit_min_amount', db))
+            await update.effective_message.reply_text(_payment_text(update, 'deposit_min_amount', db))
             return DEPOSIT_AMOUNT
     except ValueError:
-        await update.effective_message.reply_text(get_bot_text('deposit_invalid_number', db))
+        await update.effective_message.reply_text(_payment_text(update, 'deposit_invalid_number', db))
         return DEPOSIT_AMOUNT
 
     context.user_data['deposit_amount'] = amount
     await update.effective_message.reply_text(
-        get_bot_text('deposit_send_to', db, amount=int(amount), phone=get_bot_text('deposit_phone', db)),
+        _payment_text(update, 'deposit_send_to', db, amount=int(amount), phone=_payment_text(update, 'deposit_phone', db)),
     )
     return DEPOSIT_TXN_NUMBER
 
@@ -506,12 +514,12 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
     u = await user_manager.get_user(uid)
 
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(_payment_text(update, 'play_need_start', db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     txn_number = update.message.text.strip()
     if not txn_number or len(txn_number) < 3:
-        await update.effective_message.reply_text(get_bot_text('deposit_invalid_number', db))
+        await update.effective_message.reply_text(_payment_text(update, 'deposit_invalid_number', db))
         return DEPOSIT_TXN_NUMBER
 
     processing_message = await _send_processing_message(update.effective_message)
@@ -521,7 +529,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not admin_online:
         await _remove_processing_message(processing_message)
         await update.effective_message.reply_text(
-            get_bot_text('deposit_admin_offline', db),
+            _payment_text(update, 'deposit_admin_offline', db),
             reply_markup=MAIN_KEYBOARD,
         )
         return ConversationHandler.END
@@ -534,7 +542,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
     dup = db.collection('deposits').where('transactionId', '==', txn_number).limit(1).get()
     if dup:
         await _remove_processing_message(processing_message)
-        await update.effective_message.reply_text(get_bot_text('deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(_payment_text(update, 'deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     deposit_data = {
@@ -554,7 +562,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
     created = create_deposit(db, deposit_data)
     if not created.get("ok"):
         await _remove_processing_message(processing_message)
-        await update.effective_message.reply_text(get_bot_text('deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(_payment_text(update, 'deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
     deposit_id = created["deposit_id"]
 
@@ -563,7 +571,7 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     await _remove_processing_message(processing_message)
     await update.effective_message.reply_text(
-        get_bot_text('deposit_submitted', db, amount=amount, telebirr_name=telebirr_name, transaction_id=txn_number, deposit_id=deposit_id),
+        _payment_text(update, 'deposit_submitted', db, amount=amount, telebirr_name=telebirr_name, transaction_id=txn_number, deposit_id=deposit_id),
         parse_mode='Markdown', reply_markup=MAIN_KEYBOARD,
     )
 
@@ -585,7 +593,7 @@ async def _show_withdraw_flow_msg(update: Update, context: ContextTypes.DEFAULT_
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     if not u:
-        await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+        await update.effective_message.reply_text(_payment_text(update, 'play_need_start', db), reply_markup=MAIN_KEYBOARD)
         return ConversationHandler.END
 
     min_withdraw = get_config_value('cfg_min_withdraw', db, as_type=int)
@@ -594,14 +602,14 @@ async def _show_withdraw_flow_msg(update: Update, context: ContextTypes.DEFAULT_
         error_key = f"withdraw_{val['error']}"
         kwargs = {k: v for k, v in val.items() if k != 'ok' and k != 'error'}
         await update.effective_message.reply_text(
-            get_bot_text(error_key, db, **kwargs),
+            _payment_text(update, error_key, db, **kwargs),
             reply_markup=MAIN_KEYBOARD,
         )
         return ConversationHandler.END
 
     bal = u.get('play_wallet', 0)
     await update.effective_message.reply_text(
-        get_bot_text('withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw),
+        _payment_text(update, 'withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw),
         reply_markup=ReplyKeyboardRemove(), parse_mode='Markdown',
     )
     return WITHDRAW_AMOUNT
@@ -612,9 +620,9 @@ async def _show_withdraw_flow(query, context):
     u = await user_manager.get_user(uid)
     if not u:
         try:
-            await query.edit_message_text(get_bot_text('play_need_start', db))
+            await query.edit_message_text(_payment_text(query, 'play_need_start', db))
         except Exception:
-            await context.bot.send_message(chat_id=query.message.chat_id, text=get_bot_text('play_need_start', db))
+            await context.bot.send_message(chat_id=query.message.chat_id, text=_payment_text(query, 'play_need_start', db))
         return ConversationHandler.END
 
     min_withdraw = get_config_value('cfg_min_withdraw', db, as_type=int)
@@ -622,7 +630,7 @@ async def _show_withdraw_flow(query, context):
     if not val['ok']:
         error_key = f"withdraw_{val['error']}"
         kwargs = {k: v for k, v in val.items() if k != 'ok' and k != 'error'}
-        text = get_bot_text(error_key, db, **kwargs)
+        text = _payment_text(query, error_key, db, **kwargs)
         try:
             await query.edit_message_text(text)
         except Exception:
@@ -631,9 +639,9 @@ async def _show_withdraw_flow(query, context):
 
     bal = u.get('play_wallet', 0)
     try:
-        await query.edit_message_text(get_bot_text('withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw))
+        await query.edit_message_text(_payment_text(query, 'withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw))
     except Exception:
-        await context.bot.send_message(chat_id=query.message.chat_id, text=get_bot_text('withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw))
+        await context.bot.send_message(chat_id=query.message.chat_id, text=_payment_text(query, 'withdraw_ask_amount', db, balance=bal, min_withdraw=min_withdraw))
     return WITHDRAW_AMOUNT
 
 
@@ -641,10 +649,10 @@ async def withdraw_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         amount = float(update.message.text.strip())
         if not math.isfinite(amount):
-            await update.effective_message.reply_text(get_bot_text('withdraw_invalid_number', db))
+            await update.effective_message.reply_text(_payment_text(update, 'withdraw_invalid_number', db))
             return WITHDRAW_AMOUNT
     except ValueError:
-        await update.effective_message.reply_text(get_bot_text('withdraw_invalid_number', db))
+        await update.effective_message.reply_text(_payment_text(update, 'withdraw_invalid_number', db))
         return WITHDRAW_AMOUNT
 
     uid = update.effective_user.id
@@ -652,12 +660,12 @@ async def withdraw_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not val['ok']:
         error_key = f"withdraw_{val['error']}"
         kwargs = {k: v for k, v in val.items() if k != 'ok' and k != 'error'}
-        await update.effective_message.reply_text(get_bot_text(error_key, db, **kwargs))
+        await update.effective_message.reply_text(_payment_text(update, error_key, db, **kwargs))
         return WITHDRAW_AMOUNT
 
     context.user_data['withdraw_amount'] = amount
     await update.effective_message.reply_text(
-        get_bot_text('withdraw_ask_name', db)
+        _payment_text(update, 'withdraw_ask_name', db)
     )
     return WITHDRAW_TELEBIRR_NAME
 
@@ -682,7 +690,7 @@ async def _process_withdraw(update, context, uid, amount, phone):
         u = await user_manager.get_user(uid)
         if not u:
             await _remove_processing_message(processing_message)
-            await update.effective_message.reply_text(get_bot_text('play_need_start', db), reply_markup=MAIN_KEYBOARD)
+            await update.effective_message.reply_text(_payment_text(update, 'play_need_start', db), reply_markup=MAIN_KEYBOARD)
             return ConversationHandler.END
 
         validation = await user_manager.validate_withdrawal(uid, amount)
@@ -690,7 +698,7 @@ async def _process_withdraw(update, context, uid, amount, phone):
             await _remove_processing_message(processing_message)
             error_key = f"withdraw_{validation.get('error')}"
             kwargs = {k: v for k, v in validation.items() if k not in ('ok', 'error')}
-            await update.effective_message.reply_text(get_bot_text(error_key, db, **kwargs))
+            await update.effective_message.reply_text(_payment_text(update, error_key, db, **kwargs))
             return ConversationHandler.END
 
         withdrawal_data = {
@@ -714,7 +722,7 @@ async def _process_withdraw(update, context, uid, amount, phone):
         if not created.get('ok'):
             await _remove_processing_message(processing_message)
             error_key = f"withdraw_{created.get('error')}"
-            await update.effective_message.reply_text(get_bot_text(error_key, db), reply_markup=MAIN_KEYBOARD)
+            await update.effective_message.reply_text(_payment_text(update, error_key, db), reply_markup=MAIN_KEYBOARD)
             context.user_data.pop('withdraw_idempotency_key', None)
             return ConversationHandler.END
         withdrawal_id = created['withdrawal_id']
@@ -722,7 +730,7 @@ async def _process_withdraw(update, context, uid, amount, phone):
 
     await _remove_processing_message(processing_message)
     await update.effective_message.reply_text(
-        get_bot_text('withdraw_submitted', db, amount=amount, phone=phone, withdrawal_id=withdrawal_id),
+        _payment_text(update, 'withdraw_submitted', db, amount=amount, phone=phone, withdrawal_id=withdrawal_id),
         reply_markup=MAIN_KEYBOARD, parse_mode='Markdown',
     )
 

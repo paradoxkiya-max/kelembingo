@@ -130,6 +130,35 @@ DEFAULTS = {
     "admin_error": "❌ Error: {error}",
 }
 
+# Payment-flow translations used when a Telegram user has Amharic selected.
+# These bypass English CMS values so the live payment conversation stays Amharic.
+AMHARIC_DEFAULTS = {
+    "play_need_start": "እባክዎ መጀመሪያ /start ይጫኑ።",
+    "deposit_too_many": "⚠️ በጣም ብዙ ተጠባባቂ የገቢ ጥያቄዎች አሉዎት።\nእስኪሰሩ ድረስ ይጠብቁ።",
+    "deposit_ask_name": "💰 በTeleBirr ላይ የተመዘገበውን ስም ያስገቡ።\n(በTeleBirr መለያዎ ላይ የተመዘገበው ስም)፦",
+    "deposit_ask_amount": "💰 የሚያስገቡትን መጠን በETB ያስገቡ፦",
+    "deposit_send_to": "📱 {amount} ETB ወደዚህ የTeleBirr ቁጥር ይላኩ፦\n\n📞 *{phone}*\n\nከላኩ በኋላ በደረሰኝዎ ላይ ያለውን የግብይት ቁጥር ያስገቡ፦",
+    "deposit_min_amount": "⚠️ ዝቅተኛው የገቢ መጠን 10 ETB ነው። እንደገና ያስገቡ፦",
+    "deposit_invalid_number": "❌ ትክክለኛ ቁጥር ያስገቡ።",
+    "deposit_admin_offline": "⚠️ አስተዳዳሪው ከመስመር ውጭ ነው። እባክዎ ቆይተው ይሞክሩ።",
+    "deposit_submitted": "✅ የገቢ ጥያቄዎ ተልኳል!\n\n💵 መጠን፦ {amount} ETB\n👤 ስም፦ {telebirr_name}\n🔢 ግብይት፦ {transaction_id}\n🆔 `{deposit_id}`\n\nአስተዳዳሪው በቅርቡ ይመረምረዋል።",
+    "deposit_duplicate_txn": "❌ ይህ የግብይት ቁጥር ከዚህ በፊት ተልኳል።",
+    "withdraw_admin_offline": "⚠️ አስተዳዳሪው ከመስመር ውጭ ነው። ገንዘብ ማውጣት ለጊዜው አይቻልም።",
+    "withdraw_min_not_met": "❌ ዝቅተኛው የማውጣት መጠን {min_withdraw} ETB ነው።\nቀሪ ሂሳብዎ፦ {balance} ETB",
+    "withdraw_deposit_required": "❌ ለመጀመሪያ ጊዜ ገንዘብ ለማውጣት ቢያንስ {min_deposit} ETB ማስገባት አለብዎት።\n\nጠቅላላ ያስገቡት፦ {current_deposit} ETB",
+    "withdraw_ask_amount": "🎰 *ገንዘብ አውጣት*\n\nቀሪ ሂሳብዎ፦ *{balance} ETB*\nዝቅተኛው፦ {min_withdraw} ETB\n\nየሚያወጡትን መጠን ያስገቡ፦",
+    "withdraw_invalid_range": "❌ በ{min_withdraw} እና {balance} ETB መካከል ያለ መጠን ያስገቡ።",
+    "withdraw_invalid_number": "❌ ትክክለኛ ቁጥር ያስገቡ።",
+    "withdraw_ask_name": "💰 በTeleBirr ላይ የተመዘገበውን ስም ያስገቡ።\n(በTeleBirr መለያዎ ላይ የተመዘገበው ስም)፦",
+    "withdraw_submitted": "✅ የማውጣት ጥያቄዎ ተልኳል!\n\nመጠን፦ {amount} ETB\nስልክ፦ {phone}\nመለያ፦ `{withdrawal_id}`\n\nአስተዳዳሪው በቅርቡ ያስኬደዋል።",
+    "withdraw_no_phone": "❌ እባክዎ መጀመሪያ በስልክ ቁጥርዎ ይመዝገቡ።\nምዝገባውን ለመጨረስ /register ይጫኑ።",
+    "withdraw_above_max": "❌ በአንድ ጥያቄ ማውጣት የሚችሉት ከፍተኛው {max} ETB ነው።",
+    "withdraw_account_new": "❌ መለያዎ አዲስ ነው።\nገንዘብ ከማውጣትዎ በፊት ከምዝገባ በኋላ 24 ሰዓት ይጠብቁ።",
+    "withdraw_pending_exists": "❌ ቀድሞውኑ ተጠባባቂ የማውጣት ጥያቄ አለዎት።\nሌላ ጥያቄ ከማቅረብዎ በፊት እስኪሰራ ይጠብቁ።",
+    "withdraw_daily_limit": "❌ የዕለት የማውጣት ገደብ ደርሷል።\nበቀን እስከ {limit} ጊዜ ማውጣት ይችላሉ። ነገ እንደገና ይሞክሩ።",
+    "withdraw_cooldown": "⏳ ሌላ ገንዘብ ከማውጣትዎ በፊት {minutes} ደቂቃ ይጠብቁ።\n(በጥያቄዎች መካከል {hours} ሰዓት የመጠበቂያ ጊዜ አለ)።",
+}
+
 
 def preload_bot_content(db=None) -> int:
     """Warm the local message cache with one gateway/database read at startup."""
@@ -159,6 +188,9 @@ def get_bot_text(key: str, db=None, **kwargs) -> str:
     Falls back to hardcoded defaults. Supports {variable} interpolation.
     """
     global _cache
+    language = kwargs.pop("language", None)
+    if language == "am" and key in AMHARIC_DEFAULTS:
+        return _format(AMHARIC_DEFAULTS[key], **kwargs)
     gateway_worker = bool(getattr(db, "gateway_url", None))
     cache_ttl = 0 if gateway_worker else _cache_ttl
 
