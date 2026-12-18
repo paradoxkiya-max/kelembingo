@@ -1605,8 +1605,12 @@ def create_application():
             REG_CONTACT: [MessageHandler(filters.CONTACT, reg_contact),
                           MessageHandler(filters.TEXT & ~filters.COMMAND, reg_contact)],
         },
-        fallbacks=[CommandHandler("cancel", cancel), CommandHandler("start", start),
-                   MessageHandler(filters.Regex("^Cancel$"), cancel)],
+        fallbacks=[
+            CommandHandler("register", handle_register),
+            CommandHandler("cancel", cancel),
+            CommandHandler("start", start),
+            MessageHandler(filters.Regex("^Cancel$"), cancel),
+        ],
     )
     app.add_handler(reg_conv, group=2)
 
@@ -1625,6 +1629,7 @@ def create_application():
             DEPOSIT_TXN_NUMBER: [MessageHandler(filters.TEXT & ~filters.COMMAND, deposit_txn_number)],
         },
         fallbacks=[
+            CommandHandler("deposit", handle_deposit),
             CommandHandler("cancel", cancel),
             CommandHandler("start", start),
             MessageHandler(filters.Regex("^Cancel$"), cancel),
@@ -1646,6 +1651,7 @@ def create_application():
             WITHDRAW_TELEBIRR_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, withdraw_telebirr_name)],
         },
         fallbacks=[
+            CommandHandler("withdraw", handle_withdraw),
             CommandHandler("cancel", cancel),
             CommandHandler("start", start),
             MessageHandler(filters.Regex("^Cancel$"), cancel),
@@ -1667,7 +1673,13 @@ def create_application():
             TRANSFER_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, transfer_amount)],
             TRANSFER_CONFIRM: [CallbackQueryHandler(transfer_confirm, pattern="^tf_")],
         },
-        fallbacks=[CommandHandler("cancel", cancel), CommandHandler("start", start), MessageHandler(filters.Regex("^Cancel$"), cancel)],
+        fallbacks=[
+            CommandHandler("transfer", handle_transfer),
+            CallbackQueryHandler(handle_transfer, pattern="^menu_transfer$"),
+            CommandHandler("cancel", cancel),
+            CommandHandler("start", start),
+            MessageHandler(filters.Regex("^Cancel$"), cancel),
+        ],
     )
     app.add_handler(transfer_conv, group=5)
 
@@ -1682,7 +1694,13 @@ def create_application():
         states={
             BONUS_CONFIRM: [CallbackQueryHandler(bonus_confirm, pattern="^bonus_")],
         },
-        fallbacks=[CommandHandler("cancel", cancel), CommandHandler("start", start), MessageHandler(filters.Regex("^Cancel$"), cancel)],
+        fallbacks=[
+            CommandHandler("bonus", handle_convert_bonus),
+            CallbackQueryHandler(handle_convert_bonus, pattern="^menu_bonus$"),
+            CommandHandler("cancel", cancel),
+            CommandHandler("start", start),
+            MessageHandler(filters.Regex("^Cancel$"), cancel),
+        ],
     )
     app.add_handler(bonus_conv, group=6)
 
