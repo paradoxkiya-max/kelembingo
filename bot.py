@@ -111,11 +111,19 @@ def _main_keyboard(language="en"):
     return InlineKeyboardMarkup(rows)
 
 def _language_keyboard(language="en"):
-    back = {"am": "⬅️ ተመለስ", "om": "⬅️ Duub-deebi'i", "so": "⬅️ Dib u noqo", "ti": "⬅️ ተመለስ"}
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton(label, callback_data=f"language_{code}")]
-        for code, label in LANGUAGES.items()
-    ] + [[InlineKeyboardButton(back.get(language, "⬅️ Back"), callback_data="menu_back")]])
+    language_buttons = [
+        KeyboardButton(label) for label in LANGUAGES.values()
+    ]
+    rows = [language_buttons[i:i + 2] for i in range(0, len(language_buttons), 2)]
+    rows.append([KeyboardButton(_action_label("back", language))])
+    return ReplyKeyboardMarkup(rows, one_time_keyboard=True, resize_keyboard=True)
+
+
+_LANGUAGE_BUTTONS = {label: code for code, label in LANGUAGES.items()}
+_LANGUAGE_BUTTON_PATTERN = "^(" + "|".join(re.escape(label) for label in _LANGUAGE_BUTTONS) + ")$"
+_LANGUAGE_BACK_PATTERN = "^(" + "|".join(
+    re.escape(_action_label("back", code)) for code in LANGUAGES
+) + ")$"
 
 
 async def _send_processing_message(message):
@@ -1230,21 +1238,37 @@ async def handle_language_command(update: Update, context: ContextTypes.DEFAULT_
     )
 
 
+async def _confirm_language_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, language: str):
+    uid = update.effective_user.id
+    await user_manager.set_language(uid, language)
+    context.user_data["language"] = language
+    _LANGUAGE_CACHE[uid] = language
+    changed = {"am": f"✅ ቋንቋ ወደ {LANGUAGES[language]} ተቀይሯል።", "om": f"✅ Afaan gara {LANGUAGES[language]} jijjiirameera.", "so": f"✅ Luuqadda waxaa loo beddelay {LANGUAGES[language]}.", "ti": f"✅ ቋንቋ ናብ {LANGUAGES[language]} ተቐይሩ።"}
+    await update.effective_message.reply_text(
+        changed.get(language, f"✅ Language changed to {LANGUAGES[language]}"),
+        reply_markup=_main_keyboard(language),
+    )
+
+
 async def handle_language_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     language = query.data.removeprefix("language_")
     if language not in LANGUAGES:
         await query.answer("ቋንቋ ኣይቅኑዕን" if _user_language(update) == "ti" else "Luuqad sax ma aha" if _user_language(update) == "so" else "Afaan sirrii miti" if _user_language(update) == "om" else "ትክክለኛ ቋንቋ አይደለም", show_alert=True)
         return
-    await user_manager.set_language(update.effective_user.id, language)
-    context.user_data["language"] = language
-    _LANGUAGE_CACHE[update.effective_user.id] = language
     await query.answer()
-    changed = {"am": f"✅ ቋንቋ ወደ {LANGUAGES[language]} ተቀይሯል።", "om": f"✅ Afaan gara {LANGUAGES[language]} jijjiirameera.", "so": f"✅ Luuqadda waxaa loo beddelay {LANGUAGES[language]}.", "ti": f"✅ ቋንቋ ናብ {LANGUAGES[language]} ተቐይሩ።"}
-    await query.message.reply_text(
-        changed.get(language, f"✅ Language changed to {LANGUAGES[language]}"),
-        reply_markup=_main_keyboard(language),
-    )
+    await _confirm_language_choice(update, context, language)
+
+
+async def handle_language_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    language = _LANGUAGE_BUTTONS.get((update.effective_message.text or "").strip())
+    if not language:
+        return
+    await _confirm_language_choice(update, context, language)
+
+
+async def handle_language_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await handle_menu_back(update, context)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1554,6 +1578,10 @@ def create_application():
     app.add_handler(CommandHandler("leaderboard", handle_leaderboard))
     app.add_handler(CommandHandler("history", handle_history))
     app.add_handler(CommandHandler("stats", handle_stats))
+
+    # ─── Language reply keyboard handlers ───
+    app.add_handler(MessageHandler(filters.Regex(_LANGUAGE_BUTTON_PATTERN), handle_language_text))
+    app.add_handler(MessageHandler(filters.Regex(_LANGUAGE_BACK_PATTERN), handle_language_back))
 
     # ─── Simple menu handlers (no conversation needed) ───
     app.add_handler(MessageHandler(filters.Regex("(?i).*(balance).*"), handle_balance))
