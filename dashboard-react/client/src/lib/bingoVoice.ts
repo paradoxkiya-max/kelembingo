@@ -71,11 +71,17 @@ export class BingoVoicePlayer {
   private activeFinish: (() => void) | null = null;
   private generation = 0;
   private unlocked = false;
-  private unlocking = false;
+  private lastUnlockAt = 0;
   private preloadTask: Promise<void> | null = null;
 
   constructor() {
     this.winClip = this.createWinClip();
+    const ctx = Howler.ctx;
+    if (ctx && typeof ctx.addEventListener === "function") {
+      ctx.addEventListener("statechange", () => {
+        if (ctx.state === "running") this.syncHowlerRunning();
+      });
+    }
   }
 
   private createWinClip(): Howl {
@@ -125,23 +131,69 @@ export class BingoVoicePlayer {
     return this.enqueue("win");
   }
 
+  private syncHowlerRunning(): void {
+    const ctx = Howler.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const internals = Howler as unknown as {
+      state?: string;
+      _howls?: Array<{ _emit?: (event: string) => void }>;
+    };
+    const previousState = internals.state;
+    internals.state = "running";
+    if (previousState === "running") return;
+    // Any play() queued while Howler thought the context was suspended is
+    // waiting for this event; release it as soon as the context is running.
+    for (const howl of internals._howls ?? []) {
+      try {
+        howl._emit?.("resume");
+      } catch {
+        // Ignore a Howl that is being torn down.
+      }
+    }
+  }
+
   /**
-   * Call from a user gesture before the first call. WebViews refuse audio
-   * that was never started inside a gesture; resuming the context and playing
-   * a silent clip is the activation they accept. Safe to call repeatedly and
-   * also recovers if the device suspends audio while the app is open.
+   * Resume the shared audio context directly. Mobile WebViews can suspend the
+   * context while the app is backgrounded or another route is open, sometimes
+   * without updating Howler's own state, so calling Howler's auto-resume alone
+   * is not enough.
+   */
+  resume(): void {
+    const ctx = Howler.ctx;
+    if (!ctx) return;
+    if (ctx.state === "running") {
+      this.syncHowlerRunning();
+      return;
+    }
+    try {
+      const result = ctx.resume();
+      if (result && typeof result.then === "function") {
+        void result.then(() => this.syncHowlerRunning()).catch(() => undefined);
+      } else {
+        this.syncHowlerRunning();
+      }
+    } catch {
+      // Some WebViews only allow this inside a real gesture; unlock() retries.
+    }
+  }
+
+  /**
+   * Call from a user gesture before a call. Resuming the context and playing a
+   * silent clip is what activates audio in mobile WebViews. Safe to call on
+   * every gesture and recovers if the device suspended audio while away.
    */
   unlock(): void {
     const ctx = Howler.ctx;
-    if (this.unlocked && (!ctx || ctx.state === "running")) return;
-    if (this.unlocking) return;
-    this.unlocking = true;
+    const howler = Howler as unknown as { state?: string };
+    const contextRunning = !ctx || ctx.state === "running";
+    const howlerRunning = howler.state === undefined || howler.state === "running";
+    if (this.unlocked && contextRunning && howlerRunning) return;
+    const now = Date.now();
+    if (now - this.lastUnlockAt < 250) return;
+    this.lastUnlockAt = now;
+    this.resume();
+    if (this.unlocked && contextRunning && howlerRunning) return;
     try {
-      if (ctx && ctx.state !== "running") {
-        const autoResume = (Howler as unknown as { _autoResume?: () => void })._autoResume;
-        if (typeof autoResume === "function") autoResume.call(Howler);
-        else void ctx.resume();
-      }
       if (!this.unlockClip) {
         this.unlockClip = new Howl({
           src: [SILENT_MP3],
@@ -149,20 +201,18 @@ export class BingoVoicePlayer {
           preload: true,
           onplay: () => {
             this.unlocked = true;
-            this.unlocking = false;
           },
           onplayerror: () => {
-            // A blocked gesture must not end future unlock attempts.
-            this.unlocking = false;
+            this.unlocked = false;
           },
           onloaderror: () => {
-            this.unlocking = false;
+            this.unlocked = false;
           },
         });
       }
       this.unlockClip.play();
     } catch {
-      this.unlocking = false;
+      this.unlocked = false;
       // Audio stays optional; the game never depends on it.
     }
   }
@@ -367,13 +417,20 @@ export class BingoVoicePlayer {
         }
         resolve(result);
       };
-      const onEnd = () => settle("ended");
+      const onEnd = () => {
+        const ctx = Howler.ctx;
+        // If the browser suspended/interrupted audio, Howler can still fire
+        // "end" for a silent buffer. Treat that as a failed attempt so the
+        // call is retried once audio is running again.
+        settle(!ctx || ctx.state === "running" ? "ended" : "failed");
+      };
       const onError = () => settle("failed");
       const cancel = () => settle("cancelled");
       sound.once("end", onEnd);
       sound.once("playerror", onError);
       sound.once("loaderror", onError);
 
+      this.resume();
       try {
         id = sound.play();
       } catch {

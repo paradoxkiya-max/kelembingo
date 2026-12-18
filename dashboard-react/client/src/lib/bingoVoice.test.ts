@@ -112,6 +112,7 @@ beforeEach(() => {
   harness.FakeHowl.instances = [];
   harness.howler.ctx.state = "running";
   harness.howler.ctx.resume = () => {};
+  delete (harness.howler as unknown as { state?: string }).state;
   // The caller schedules with window timers; the node test env has none.
   vi.stubGlobal("window", {
     setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
@@ -235,6 +236,33 @@ describe("bingo caller voice", () => {
 
     expect(harness.state.played).toEqual([bingoCallAudioPath(2)]);
     expect(harness.state.stopped).toEqual([bingoCallAudioPath(2)]);
+  });
+
+  it("resumes a suspended context directly even when Howler still reports running", () => {
+    const resume = vi.fn(() => {
+      harness.howler.ctx.state = "running";
+    });
+    harness.howler.ctx.state = "suspended";
+    harness.howler.ctx.resume = resume;
+    (harness.howler as unknown as { state?: string }).state = "running";
+    const player = new BingoVoicePlayer();
+
+    player.unlock();
+
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(harness.state.played).toHaveLength(1);
+    expect(harness.state.played[0].startsWith("data:audio/mp3;base64,")).toBe(true);
+  });
+
+  it("retries a call instead of counting a silent suspended-context end as delivered", async () => {
+    harness.howler.ctx.state = "suspended";
+    harness.howler.ctx.resume = () => {};
+    const player = new BingoVoicePlayer();
+
+    await player.enqueueNumber(2);
+
+    expect(harness.state.played).toEqual(Array.from({ length: 3 }, () => bingoCallAudioPath(2)));
+    expect(harness.state.stopped).toEqual(Array.from({ length: 3 }, () => bingoCallAudioPath(2)));
   });
 
   it("resumes the audio context and plays a silent clip once, inside a gesture", () => {

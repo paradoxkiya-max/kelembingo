@@ -33,6 +33,22 @@ export default function PlayerShell({ children }: { children: React.ReactNode })
   // loading is already underway before they reach the selection screen.
   useEffect(() => {
     callerVoice.preloadAll();
+    callerVoice.resume();
+  }, []);
+  // Browsers/WebViews suspend audio when the app is backgrounded or navigated
+  // away. Resume as soon as the page becomes visible or focused again.
+  useEffect(() => {
+    const resume = () => {
+      if (document.visibilityState !== "hidden") callerVoice.resume();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", resume);
+    };
   }, []);
   // Unlock audio on the very first interaction anywhere in the player app so
   // the first call is never blocked waiting for a later gesture.
