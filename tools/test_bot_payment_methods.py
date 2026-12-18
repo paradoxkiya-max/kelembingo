@@ -4,7 +4,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from handlers.bot_content import DEFAULTS, LOCALE_DEFAULTS, AMHARIC_DEFAULTS, get_bot_text
+from handlers.bot_content import (
+    DEFAULTS,
+    LOCALE_DEFAULTS,
+    AMHARIC_DEFAULTS,
+    get_bot_text,
+    migrate_legacy_payment_copy,
+    preload_bot_content,
+)
 
 
 bot = (ROOT / "bot.py").read_text(encoding="utf-8")
@@ -49,5 +56,74 @@ assert DEFAULTS["deposit_cbe_account_number"] == "1000771335571"
 assert DEFAULTS["deposit_phone"] == "0920825100"
 assert "deposit_cbe_account_number" not in AMHARIC_DEFAULTS
 assert "deposit_cbe_account_number" not in LOCALE_DEFAULTS["om"]
+
+# Saved old seed documents are migrated on startup instead of overriding the
+# new native copy blocks indefinitely.
+class _FakeDoc:
+    def __init__(self, doc_id, data):
+        self.id = doc_id
+        self._data = data
+
+    def to_dict(self):
+        return dict(self._data)
+
+
+class _FakeDocRef:
+    def __init__(self, store, doc_id):
+        self.store = store
+        self.doc_id = doc_id
+
+    def set(self, data, merge=False):
+        if merge:
+            self.store.setdefault(self.doc_id, {}).update(data)
+        else:
+            self.store[self.doc_id] = dict(data)
+
+
+class _FakeCollection:
+    def __init__(self, store):
+        self.store = store
+
+    def get(self):
+        return [_FakeDoc(doc_id, data) for doc_id, data in self.store.items()]
+
+    def document(self, doc_id):
+        return _FakeDocRef(self.store, doc_id)
+
+
+class _FakeDB:
+    def __init__(self, bot_content):
+        self.bot_content = bot_content
+
+    def collection(self, name):
+        assert name == "bot_content"
+        return _FakeCollection(self.bot_content)
+
+legacy_cbe = DEFAULTS["deposit_send_cbe"].replace(
+    "Account number:\n```\n{account_number}\n```",
+    "Account number: `{account_number}`",
+)
+legacy_phone = DEFAULTS["deposit_send_to"].replace(
+    "Phone:\n```\n{phone}\n```",
+    "📞 *{phone}*",
+)
+legacy_amharic = AMHARIC_DEFAULTS["deposit_send_cbe"].replace(
+    "የሂሳብ ቁጥር:\n```\n{account_number}\n```",
+    "የሂሳብ ቁጥር: `{account_number}`",
+)
+saved = {
+    "deposit_send_cbe": {"key": "deposit_send_cbe", "content": legacy_cbe},
+    "deposit_send_to": {"key": "deposit_send_to", "content": legacy_phone},
+    "deposit_send_cbe__am": {"key": "deposit_send_cbe__am", "content": legacy_amharic},
+    "deposit_choose_method": {"key": "deposit_choose_method", "content": "Keep my custom text"},
+}
+fake_db = _FakeDB(saved)
+assert migrate_legacy_payment_copy(fake_db) == 3
+assert saved["deposit_send_cbe"]["content"] == DEFAULTS["deposit_send_cbe"]
+assert saved["deposit_send_to"]["content"] == DEFAULTS["deposit_send_to"]
+assert saved["deposit_send_cbe__am"]["content"] == AMHARIC_DEFAULTS["deposit_send_cbe"]
+assert saved["deposit_choose_method"]["content"] == "Keep my custom text"
+assert migrate_legacy_payment_copy(fake_db) == 0
+assert preload_bot_content(_FakeDB({})) == 0
 
 print("PASS: localized TeleBirr/CBE payment methods and copyable account details")

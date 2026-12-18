@@ -430,10 +430,62 @@ LOCALE_DEFAULTS = {
 }
 
 
+def _payment_copy_templates():
+    """Current deposit payment templates keyed by bot_content document key."""
+    templates = {}
+    for key in ("deposit_send_cbe", "deposit_send_to"):
+        templates[key] = DEFAULTS[key]
+        if key in AMHARIC_DEFAULTS:
+            templates[f"{key}__am"] = AMHARIC_DEFAULTS[key]
+        for language, values in LOCALE_DEFAULTS.items():
+            if key in values:
+                templates[f"{key}__{language}"] = values[key]
+    return templates
+
+
+def migrate_legacy_payment_copy(db=None) -> int:
+    """Upgrade saved old-format deposit copy messages to native copy blocks.
+
+    Older seeds stored the account/phone in inline backticks with a separate
+    copy keyboard button. Once that button is removed, saved Firestore content
+    would otherwise keep overriding the new block-format defaults forever.
+    """
+    if not db:
+        return 0
+    templates = _payment_copy_templates()
+    placeholders = {
+        "deposit_send_cbe": "{account_number}",
+        "deposit_send_to": "{phone}",
+    }
+    updated = 0
+    try:
+        collection = db.collection("bot_content")
+        for doc in collection.get():
+            data = doc.to_dict() or {}
+            doc_id = str(getattr(doc, "id", "") or data.get("key") or "")
+            key = str(data.get("key") or doc_id)
+            base_key = key.split("__", 1)[0]
+            template = templates.get(key)
+            placeholder = placeholders.get(base_key)
+            content = str(data.get("content") or "")
+            if not template or not placeholder or placeholder not in content:
+                continue
+            if f"```\n{placeholder}\n```" in content:
+                continue
+            collection.document(doc_id or key).set({"content": template}, merge=True)
+            updated += 1
+        if updated:
+            logger.info("Updated %d legacy deposit payment copy message(s)", updated)
+    except Exception as exc:
+        logger.warning("Could not migrate legacy deposit payment copy: %s", exc)
+    return updated
+
+
 def preload_bot_content(db=None) -> int:
     """Warm the local message cache with one gateway/database read at startup."""
     if not db:
         return 0
+    migrate_legacy_payment_copy(db)
     loaded = 0
     try:
         for doc in db.collection('bot_content').get():
