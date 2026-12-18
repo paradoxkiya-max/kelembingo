@@ -40,6 +40,8 @@ export const adminApi = {
   rounds: () => adminFetch<{ rounds?: AdminRound[]; count?: number }>("/api/rounds?limit=500"),
   autoRounds: () => adminFetch<{ enabled: boolean }>("/api/admin/auto-rounds"),
   setAutoRounds: (enabled: boolean) => adminFetch<{ ok?: boolean; enabled: boolean }>("/api/admin/auto-rounds", { method: "POST", body: JSON.stringify({ enabled }) }),
+  botMode: () => adminFetch<{ enabled: boolean; max_bots?: number; stakes?: number[] }>("/api/admin/bot-mode"),
+  setBotMode: (enabled: boolean) => adminFetch<{ ok?: boolean; enabled: boolean }>("/api/admin/bot-mode", { method: "POST", body: JSON.stringify({ enabled }) }),
   deposits: () => adminFetch<AdminRecord[]>("/api/admin/deposits"),
   withdrawals: () => adminFetch<AdminRecord[]>("/api/admin/withdrawals"),
   status: () => adminFetch<{ online?: boolean; updatedAt?: string }>("/api/admin/status"),

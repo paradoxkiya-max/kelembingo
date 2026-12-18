@@ -191,8 +191,11 @@ function CartelasSection({ refreshToken }: { refreshToken: number }) { const [st
 function GamesSection({ rounds }: { rounds: AdminRound[] }) {
   const [auto, setAuto] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [botMode, setBotMode] = useState(false);
+  const [botBusy, setBotBusy] = useState(false);
   const loadAuto = useCallback(() => {
     adminApi.autoRounds().then((response) => setAuto(response.enabled)).catch(() => undefined);
+    adminApi.botMode().then((response) => setBotMode(response.enabled)).catch(() => undefined);
   }, []);
   useEffect(() => { loadAuto(); }, [loadAuto]);
   async function toggleAuto() {
@@ -207,9 +210,22 @@ function GamesSection({ rounds }: { rounds: AdminRound[] }) {
       setBusy(false);
     }
   }
+  async function toggleBotMode() {
+    setBotBusy(true);
+    try {
+      const response = await adminApi.setBotMode(!botMode);
+      setBotMode(response.enabled);
+      toast.success(response.enabled ? "Bot Mode ON — demo players will fill 10 ETB & 20 ETB rounds" : "Bot Mode OFF — real players only");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update Bot Mode");
+    } finally {
+      setBotBusy(false);
+    }
+  }
   return <AdminPage title="Games" subtitle="Round history and outcomes">
-    <Panel title="Round automation"><div className="flex items-center justify-between gap-4"><div><p className="text-sm font-semibold text-white">Auto-create idle rounds</p><p className="mt-1 text-xs text-white/45">When off, rounds are created only when a player opens the game. Saves database writes and background requests.</p></div><button disabled={busy} onClick={() => void toggleAuto()} className={`shrink-0 rounded-lg px-4 py-2 text-xs font-black ${auto ? "bg-emerald-500/20 text-emerald-300" : "bg-white/5 text-white/60"}`}>{busy ? "Saving…" : auto ? "ON" : "OFF"}</button></div></Panel>
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{rounds.map((round, index) => <Panel key={round.id || index} title={<span className="flex items-center justify-between"><span className="font-mono text-xs">#{String(round.id || "—").slice(0, 8)}</span><Status value={round.status || "unknown"} /></span>}><div className="grid grid-cols-3 gap-2 text-center"><Info label="Cartelas" value={String(round.player_count || 0)} /><Info label="Stake" value={etb(round.stake)} /><Info label="Called" value={String(round.called_numbers?.length || 0)} /></div><p className="mt-3 text-[10px] text-white/35">{relativeDate(round.created_at || round.createdAt)}</p></Panel>)}{!rounds.length && <Panel><Empty body="No rounds available." /></Panel>}</div>
+    <Panel title="Bot Mode"><div className="flex items-center justify-between gap-4"><div><p className="flex items-center gap-2 text-sm font-semibold text-white"><span>🤖 Demo Players</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${botMode ? "bg-emerald-500/20 text-emerald-300" : "bg-white/5 text-white/45"}`}>{botMode ? "ON" : "OFF"}</span></p><p className="mt-1 text-xs text-white/45">When ON, up to 100 demo players join active 10 ETB and 20 ETB rounds so the game feels busy. When OFF, demo players stop joining and new rounds use real players only.</p></div><button disabled={botBusy} onClick={() => void toggleBotMode()} className={`shrink-0 rounded-lg px-4 py-2 text-xs font-black ${botMode ? "bg-emerald-500/20 text-emerald-300" : "bg-white/5 text-white/60"}`}>{botBusy ? "Saving…" : botMode ? "ON" : "OFF"}</button></div></Panel>
+    <Panel title="Round automation" className="mt-5"><div className="flex items-center justify-between gap-4"><div><p className="text-sm font-semibold text-white">Auto-create idle rounds</p><p className="mt-1 text-xs text-white/45">When off, rounds are created only when a player opens the game. Saves database writes and background requests.</p></div><button disabled={busy} onClick={() => void toggleAuto()} className={`shrink-0 rounded-lg px-4 py-2 text-xs font-black ${auto ? "bg-emerald-500/20 text-emerald-300" : "bg-white/5 text-white/60"}`}>{busy ? "Saving…" : auto ? "ON" : "OFF"}</button></div></Panel>
+    <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{rounds.map((round, index) => <Panel key={round.id || index} title={<span className="flex items-center justify-between"><span className="font-mono text-xs">#{String(round.id || "—").slice(0, 8)}</span><Status value={round.status || "unknown"} /></span>}><div className="grid grid-cols-3 gap-2 text-center"><Info label="Cartelas" value={String(round.player_count || 0)} /><Info label="Stake" value={etb(round.stake)} /><Info label="Called" value={String(round.called_numbers?.length || 0)} /></div><p className="mt-3 text-[10px] text-white/35">{relativeDate(round.created_at || round.createdAt)}</p></Panel>)}{!rounds.length && <Panel><Empty body="No rounds available." /></Panel>}</div>
   </AdminPage>;
 }
 

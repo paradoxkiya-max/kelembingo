@@ -286,8 +286,19 @@ class UserManager:
             return []
 
     async def get_all_users(self, limit: int = 100) -> list:
-        users = self.users_ref.limit(limit).get()
-        return [user.to_dict() for user in users]
+        # Demo players live in the users collection so the round engine can
+        # settle them, but the admin console must list real users only.
+        fetch_limit = max(int(limit), int(limit) + 100)
+        users = self.users_ref.limit(fetch_limit).get()
+        real_users = []
+        for user in users:
+            data = user.to_dict() or {}
+            if data.get('is_demo_bot') or data.get('demo_bot'):
+                continue
+            real_users.append(data)
+            if len(real_users) >= int(limit):
+                break
+        return real_users
 
     async def get_leaderboard(self, limit: int = 10) -> list:
         users = self.users_ref.order_by('wins', 'DESCENDING').limit(limit).get()

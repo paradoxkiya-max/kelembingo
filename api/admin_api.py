@@ -24,6 +24,7 @@ from firestore_db import MockFirestoreClient, SessionLocal, SystemEvent, FieldFi
 from startup_state import is_database_ready
 
 from game.round_engine import (RoundEngine, DEFAULT_STAKE, VALID_STAKES, SELECTION_DURATION, GAME_LENGTH_RANGE, TOTAL_CARTELAS, MAX_CARTELAS_PER_PLAYER, DERASH_RATIO, ADMIN_CUT_RATIO, BINGO_NUMBERS, NUMBER_CALL_INTERVAL, CARTELA_LAYOUT_VERSION, CARTELA_GENERATOR_SIGNATURE, _parse_dt, _grid_next_number_at)
+from game import demo_bots
 from handlers.user_manager import UserManager
 from handlers.bot_content import get_bot_text, get_config_value
 from datetime import datetime, date, timedelta, timezone
@@ -1259,6 +1260,33 @@ def _auto_rounds_enabled_sync() -> bool:
         return False
 
 
+async def _sync_demo_bots_tick() -> dict:
+    """Populate/cleanup demo players for the admin Bot Mode toggle."""
+    result = await demo_bots.sync_demo_bots(db, engine)
+    touched = list(dict.fromkeys(
+        list(result.get('rounds_changed') or [])
+        + list(result.get('rounds_created') or [])
+        + list(result.get('rounds_cleaned') or [])
+    ))
+    for rid in result.get('rounds_created') or []:
+        _start_game_loop(rid)
+    for rid in touched:
+        try:
+            await broadcast_event('rounds', rid)
+        except Exception:
+            pass
+        try:
+            await broadcast_cartela_pool(rid)
+        except Exception:
+            pass
+    if result.get('demo_players') or touched:
+        logger.info(
+            "[DemoBots] enabled=%s demo_players=%s rounds=%s",
+            result.get('enabled'), result.get('demo_players'), len(touched),
+        )
+    return result
+
+
 def _start_game_loop(round_id: str):
     """Start a background game loop for a round if one isn't already running.
 
@@ -1523,6 +1551,10 @@ async def start_background_monitor():
                                 result = await engine.create_round(stake=stake_val)
                                 if 'id' in result:
                                     _start_game_loop(result['id'])
+
+                    # Bot Mode: demo players fill both 10 and 20 ETB rounds
+                    # only while the admin toggle is ON.
+                    await _sync_demo_bots_tick()
 
                 except Exception as e:
                     logger.warning(f"Error in background monitor: {e}")
@@ -2967,6 +2999,52 @@ async def admin_set_auto_rounds(request: Request):
     ))
     logger.info("[Admin] Auto-round creation set to %s", enabled)
     return {"ok": True, "enabled": enabled}
+
+
+@app.get("/api/admin/bot-mode")
+async def admin_get_bot_mode():
+    enabled = await asyncio.to_thread(demo_bots.is_bot_mode_enabled, db)
+    return {
+        "enabled": enabled,
+        "max_bots": demo_bots.MAX_DEMO_BOTS,
+        "stakes": list(demo_bots.SUPPORTED_STAKES),
+    }
+
+
+@app.post("/api/admin/bot-mode")
+async def admin_set_bot_mode(request: Request):
+    payload = await request.json()
+    if "enabled" in payload:
+        enabled = bool(payload.get("enabled"))
+    elif "bot_mode" in payload:
+        enabled = bool(payload.get("bot_mode"))
+    else:
+        enabled = bool(payload.get("demo_bots_enabled"))
+    await asyncio.to_thread(demo_bots.set_bot_mode, db, enabled)
+    cleaned = []
+    if not enabled:
+        cleaned = await asyncio.to_thread(demo_bots.cleanup_selecting_demo_bots, db)
+        for rid in cleaned:
+            try:
+                await broadcast_event('rounds', rid)
+            except Exception:
+                pass
+    else:
+        # Provision the synthetic account pool immediately so the toggle has a
+        # visible effect without waiting for the next monitor tick.
+        await asyncio.to_thread(demo_bots.ensure_demo_bot_accounts, db)
+        try:
+            await _sync_demo_bots_tick()
+        except Exception as exc:
+            logger.warning("[Admin] initial Bot Mode sync failed: %s", exc)
+    logger.info("[Admin] Bot Mode set to %s", enabled)
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "max_bots": demo_bots.MAX_DEMO_BOTS,
+        "stakes": list(demo_bots.SUPPORTED_STAKES),
+        "cleaned_rounds": len(cleaned),
+    }
 
 
 @app.get("/api/admin/settings")
