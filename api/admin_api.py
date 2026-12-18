@@ -160,7 +160,7 @@ ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "").strip()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
 INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 AUTH_TOKEN_TTL = int(os.getenv("ADMIN_AUTH_TTL_HOURS", "12")) * 3600
-PROTECTED_DB_COLLECTIONS = {"admins", "system", "settings", "bot_content"}
+PROTECTED_DB_COLLECTIONS = {"admins", "admin_credentials", "system", "settings", "bot_content"}
 PUBLIC_ADMIN_PATHS = {"/api/admin/login"}
 PUBLIC_DB_READ_COLLECTIONS = {"rounds", "cartelas_master", "cartelas"}
 DATABASE_GATED_PREFIXES = (
@@ -618,27 +618,151 @@ class LoginRequest(BaseModel):
     password: str
 
 
+PASSWORD_HASH_ITERATIONS = 210_000
+
+
+def _hash_password(password: str, salt: bytes = None) -> str:
+    salt = salt or _secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_HASH_ITERATIONS)
+    return f"pbkdf2_sha256${PASSWORD_HASH_ITERATIONS}${_b64e(salt)}${_b64e(digest)}"
+
+
+def _verify_password_hash(password: str, stored: str) -> bool:
+    stored = str(stored or "")
+    if not stored:
+        return False
+    if stored.startswith("pbkdf2_sha256$"):
+        try:
+            _, iterations, salt_b64, digest_b64 = stored.split("$", 3)
+            digest = hashlib.pbkdf2_hmac(
+                "sha256",
+                password.encode("utf-8"),
+                _b64d(salt_b64),
+                int(iterations),
+            )
+            return hmac.compare_digest(_b64e(digest), digest_b64)
+        except Exception:
+            return False
+    if len(stored) == 64:
+        try:
+            int(stored, 16)
+            return hmac.compare_digest(hashlib.sha256(password.encode()).hexdigest(), stored.lower())
+        except ValueError:
+            pass
+    return hmac.compare_digest(stored, password)
+
+
+def _admin_credential_doc_id(username: str) -> str:
+    return hashlib.sha256((username or "").strip().lower().encode("utf-8")).hexdigest()
+
+
+def _get_stored_admin_credential(username: str) -> Optional[dict]:
+    try:
+        doc = db.collection("admin_credentials").document(_admin_credential_doc_id(username)).get()
+        if not doc.exists:
+            return None
+        data = doc.to_dict() or {}
+        if str(data.get("username", "")).strip().lower() != username.strip().lower():
+            return None
+        return data
+    except Exception as exc:
+        logger.warning("[Auth] admin credential lookup failed: %s", exc)
+        return None
+
+
+def _legacy_admin_password_ok(username: str, password: str) -> bool:
+    if ADMIN_PASSWORD and username == ADMIN_USERNAME and hmac.compare_digest(password, ADMIN_PASSWORD):
+        return True
+    try:
+        admins = list(db.collection("admins").where("username", "==", username).limit(1).get())
+        if admins:
+            stored = str((admins[0].to_dict() or {}).get("password", ""))
+            return bool(stored) and _verify_password_hash(password, stored)
+    except Exception as exc:
+        logger.warning(f"Auth: admins collection check failed: {exc}")
+    return False
+
+
+def _admin_login_response(username: str, role: str, display_name: str) -> dict:
+    return {
+        "ok": True,
+        "token": _create_token(username, role, display_name),
+        "username": username,
+        "role": role,
+        "display_name": display_name,
+    }
+
+
 @app.post("/api/auth/login")
 async def auth_login(req: LoginRequest):
     username = (req.username or "").strip()
     password = req.password or ""
+    credential = _get_stored_admin_credential(username) if username else None
+    if credential:
+        if _verify_password_hash(password, str(credential.get("password_hash", ""))):
+            role = str(credential.get("role") or "admin")
+            display_name = str(credential.get("display_name") or username)
+            return _admin_login_response(username, role, display_name)
+        raise HTTPException(status_code=401, detail="Invalid username or password")
     if ADMIN_PASSWORD and username == ADMIN_USERNAME and hmac.compare_digest(password, ADMIN_PASSWORD):
-        return {"ok": True, "token": _create_token(username, "super_admin", "Super Admin"),
-                "username": username, "role": "super_admin", "display_name": "Super Admin"}
+        return _admin_login_response(username, "super_admin", "Super Admin")
     try:
         admins = list(db.collection("admins").where("username", "==", username).limit(1).get())
         if admins:
             ad = admins[0].to_dict()
             stored = str(ad.get("password", ""))
-            pw_hash = hashlib.sha256(password.encode()).hexdigest()
-            if stored and (hmac.compare_digest(stored, pw_hash) or hmac.compare_digest(stored, password)):
+            if stored and _verify_password_hash(password, stored):
                 role = ad.get("role", "admin")
                 dn = ad.get("displayName", "") or ad.get("display_name", "") or username
-                return {"ok": True, "token": _create_token(username, role, dn),
-                        "username": username, "role": role, "display_name": dn}
+                return _admin_login_response(username, role, dn)
     except Exception as e:
         logger.warning(f"Auth: admins collection check failed: {e}")
     raise HTTPException(status_code=401, detail="Invalid username or password")
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/admin/change-password")
+async def admin_change_password(req: ChangePasswordRequest, request: Request):
+    admin = _auth_ok(request)
+    if not admin:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    username = str(admin.get("username") or "").strip()
+    if not username:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if admin.get("role") not in {"admin", "super_admin"}:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    current_password = req.current_password or ""
+    new_password = req.new_password or ""
+    stored = _get_stored_admin_credential(username)
+    if stored:
+        current_ok = _verify_password_hash(current_password, str(stored.get("password_hash", "")))
+    else:
+        current_ok = _legacy_admin_password_ok(username, current_password)
+    if not current_ok:
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if len(new_password) > 128:
+        raise HTTPException(status_code=400, detail="New password is too long")
+    if hmac.compare_digest(new_password, current_password):
+        raise HTTPException(status_code=400, detail="New password must be different from the current password")
+    try:
+        db.collection("admin_credentials").document(_admin_credential_doc_id(username)).set({
+            "username": username,
+            "password_hash": _hash_password(new_password),
+            "role": admin.get("role", "admin"),
+            "display_name": admin.get("display_name", "") or username,
+            "updated_at": datetime.now(tz=timezone.utc),
+            "updated_by": username,
+        }, merge=True)
+    except Exception as exc:
+        logger.exception("[Auth] failed to save admin password: %s", exc)
+        raise HTTPException(status_code=500, detail="Could not save new password")
+    return {"ok": True}
 
 
 @app.get("/api/auth/me")

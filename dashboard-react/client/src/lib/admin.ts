@@ -54,6 +54,7 @@ export const adminApi = {
   resetCartelas: () => adminFetch<{ status?: string }>("/api/cartelas/reset", { method: "POST" }),
   settings: () => adminFetch<Record<string, unknown>>("/api/admin/settings"),
   saveSettings: (settings: Record<string, unknown>) => adminFetch<{ ok?: boolean }>("/api/admin/settings", { method: "POST", body: JSON.stringify({ data: settings }) }),
+  changePassword: (currentPassword: string, newPassword: string) => adminFetch<{ ok?: boolean }>("/api/admin/change-password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }),
   seedBotContent: () => adminFetch<{ ok?: boolean; seeded?: number }>("/api/admin/bot-content/seed", { method: "POST" }),
   saveBotContent: (key: string, value: string) => adminFetch<{ ok?: boolean }>(`/api/admin/bot-content/${encodeURIComponent(key)}`, { method: "POST", body: JSON.stringify({ data: { key, content: value, category: key.split("_")[0] } }) }),
   backupStatus: () => adminFetch<AdminBackupStatus>("/api/admin/backup/status"),
