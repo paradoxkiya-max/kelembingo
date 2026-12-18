@@ -62,10 +62,13 @@ for language in ("en", "am", "om", "so", "ti"):
         language=language,
         amount=100,
         phone="0920825100",
+        account_name="Fanueal molla",
     )
+    assert "Fanueal molla" in phone_rendered, (language, "telebirr owner name")
     assert "```\n0920825100\n```" in phone_rendered, (language, "telebirr copy block")
 
 assert DEFAULTS["deposit_cbe_account_name"] == "Fanueal molla"
+assert DEFAULTS["deposit_telebirr_account_name"] == "Fanueal molla"
 assert DEFAULTS["deposit_cbe_account_number"] == "1000771335571"
 assert DEFAULTS["deposit_phone"] == "0920825100"
 assert "deposit_cbe_account_number" not in AMHARIC_DEFAULTS
@@ -130,9 +133,15 @@ saved = {
     "deposit_send_to": {"key": "deposit_send_to", "content": legacy_phone},
     "deposit_send_cbe__am": {"key": "deposit_send_cbe__am", "content": legacy_amharic},
     "deposit_choose_method": {"key": "deposit_choose_method", "content": "Keep my custom text"},
+    "deposit_send_to__om": {
+        "key": "deposit_send_to__om",
+        "content": LOCALE_DEFAULTS["om"]["deposit_send_to"].replace(
+            "👤 Maqaa herregaa: *{account_name}*\n", ""
+        ),
+    },
 }
 fake_db = _FakeDB(saved)
-assert migrate_legacy_payment_copy(fake_db) == 3
+assert migrate_legacy_payment_copy(fake_db) == 4
 assert saved["deposit_send_cbe"]["content"] == DEFAULTS["deposit_send_cbe"]
 assert saved["deposit_send_to"]["content"] == DEFAULTS["deposit_send_to"]
 assert saved["deposit_send_cbe__am"]["content"] == AMHARIC_DEFAULTS["deposit_send_cbe"]

@@ -70,7 +70,10 @@ export function formatWithdrawalValidation(value: WithdrawalValidation): string 
     insufficient: "Insufficient game-wallet balance.",
     above_max: `This exceeds the maximum withdrawal of ${value.max ?? "the configured limit"} ETB.`,
     no_phone: "Your payout phone is not registered. Register through the Telegram bot first.",
-    no_name: "Enter the name registered on the TeleBirr account.",
+    no_name: "Enter the name registered on the account.",
+    no_cbe_account: "Enter your CBE account number.",
+    invalid_cbe_account: "Enter a valid CBE account number (8–20 digits).",
+    invalid_payment_method: "Choose TeleBirr or CBE.",
     pending_exists: "You already have a pending withdrawal awaiting review.",
     account_new: "Your account must be at least one day old before withdrawing.",
     deposit_required: `You must first have ${value.min_deposit ?? "the required"} ETB in approved deposits.`,
@@ -80,8 +83,8 @@ export function formatWithdrawalValidation(value: WithdrawalValidation): string 
   };
   return messages[value.error || ""] || formatGatewayError(value.error, "Withdrawal is not available right now.");
 }
-export type Transaction = { id?: string; type?: string; amount?: number; status?: string; created_at?: string | number; description?: string; reference?: string; telebirr_name?: string; phone?: string };
-type TransactionDocument = { id?: string; data?: Record<string, unknown>; amount?: unknown; status?: unknown; createdAt?: unknown; created_at?: unknown; transactionId?: unknown; transaction_id?: unknown; telebirrName?: unknown; telebirr_name?: unknown; phone?: unknown };
+export type Transaction = { id?: string; type?: string; amount?: number; status?: string; created_at?: string | number; description?: string; reference?: string; telebirr_name?: string; phone?: string; payment_method?: string; cbe_account_number?: string };
+type TransactionDocument = { id?: string; data?: Record<string, unknown>; amount?: unknown; status?: unknown; createdAt?: unknown; created_at?: unknown; transactionId?: unknown; transaction_id?: unknown; telebirrName?: unknown; telebirr_name?: unknown; phone?: unknown; paymentMethod?: unknown; payment_method?: unknown; cbeAccountNumber?: unknown; cbe_account_number?: unknown };
 const cartelaCache = new Map<number, Cartela>();
 const warmedRoundCache = new Map<number, { round: Round; expiresAt: number }>();
 
@@ -119,6 +122,8 @@ function normalizeTransaction(document: TransactionDocument): Transaction {
     reference: typeof (value("transactionId") ?? value("transaction_id")) === "string" ? String(value("transactionId") ?? value("transaction_id")) : undefined,
     telebirr_name: typeof (value("telebirrName") ?? value("telebirr_name")) === "string" ? String(value("telebirrName") ?? value("telebirr_name")) : undefined,
     phone: typeof value("phone") === "string" ? String(value("phone")) : undefined,
+    payment_method: typeof (value("paymentMethod") ?? value("payment_method")) === "string" ? String(value("paymentMethod") ?? value("payment_method")).toLowerCase() : undefined,
+    cbe_account_number: typeof (value("cbeAccountNumber") ?? value("cbe_account_number")) === "string" ? String(value("cbeAccountNumber") ?? value("cbe_account_number")) : undefined,
   };
 }
 
@@ -149,7 +154,7 @@ export const playerApi = {
   depositConfig: (userId: string | number) => gatewayFetch<DepositConfig>(`/api/deposits/config/${encodeURIComponent(String(userId))}`),
   validateWithdrawal: (userId: string | number, amount: number) => gatewayFetch<WithdrawalValidation>(`/api/validate-withdrawal/${encodeURIComponent(String(userId))}?amount=${encodeURIComponent(String(amount))}`),
   submitDeposit: (body: { telebirr_name: string; amount: number; transaction_id: string }) => gatewayFetch<{ ok?: boolean; deposit_id?: string; status?: string; message?: string }>("/api/deposits/submit", { method: "POST", body: JSON.stringify(body) }),
-  createWithdrawal: (body: { amount: number; phone: string; telebirr_name: string }, key: string) => gatewayFetch<{ ok?: boolean; error?: unknown; message?: unknown; min?: number; max?: number; min_deposit?: number; limit?: number; minutes?: number }>("/api/withdrawals/create", { method: "POST", headers: { "X-Idempotency-Key": key }, body: JSON.stringify(body) }),
+  createWithdrawal: (body: { amount: number; phone: string; telebirr_name: string; payment_method?: "telebirr" | "cbe"; cbe_account_number?: string }, key: string) => gatewayFetch<{ ok?: boolean; error?: unknown; message?: unknown; min?: number; max?: number; min_deposit?: number; limit?: number; minutes?: number }>("/api/withdrawals/create", { method: "POST", headers: { "X-Idempotency-Key": key }, body: JSON.stringify(body) }),
   deposits: async (userId: string | number) => (await gatewayFetch<TransactionDocument[]>(`/api/db/deposits?filters=${encodeURIComponent(JSON.stringify([["userId", "==", String(userId)]]))}&order_by=createdAt&order_dir=DESCENDING&limit_n=20`)).map(normalizeTransaction),
   withdrawals: async (userId: string | number) => (await gatewayFetch<TransactionDocument[]>(`/api/db/withdrawals?filters=${encodeURIComponent(JSON.stringify([["userId", "==", String(userId)]]))}&order_by=createdAt&order_dir=DESCENDING&limit_n=20`)).map(normalizeTransaction),
 };

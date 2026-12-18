@@ -144,6 +144,8 @@ _FLOW_USER_DATA_KEYS = (
     "deposit_amount",
     "telebirr_name",
     "withdraw_amount",
+    "withdraw_method",
+    "withdraw_cbe_account_number",
     "withdraw_idempotency_key",
     "transfer_to",
     "transfer_to_name",
@@ -201,6 +203,7 @@ DEPOSIT_AMOUNT, DEPOSIT_TELEBIRR_NAME = 11, 12
 DEPOSIT_CONFIRM, DEPOSIT_TXN_NUMBER = 14, 15
 DEPOSIT_METHOD = 16
 WITHDRAW_AMOUNT, WITHDRAW_TELEBIRR_NAME = 4, 13
+WITHDRAW_METHOD, WITHDRAW_CBE_NAME, WITHDRAW_CBE_ACCOUNT = 17, 18, 19
 TRANSFER_ID, TRANSFER_AMOUNT, TRANSFER_CONFIRM = 6, 7, 8
 BONUS_CONFIRM = 9
 PLAY_STAKE = 10
@@ -762,7 +765,8 @@ async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
         copy_value = account_number
     else:
         phone = get_bot_text("deposit_phone", db)
-        payment_text = _payment_text(update, "deposit_send_to", db, amount=int(amount), phone=phone)
+        account_name = get_bot_text("deposit_telebirr_account_name", db) or get_bot_text("deposit_cbe_account_name", db)
+        payment_text = _payment_text(update, "deposit_send_to", db, amount=int(amount), phone=phone, account_name=account_name)
         copy_value = phone
     await update.effective_message.reply_text(
         payment_text,
@@ -960,19 +964,92 @@ async def withdraw_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return WITHDRAW_AMOUNT
 
     context.user_data['withdraw_amount'] = amount
+    context.user_data.pop('withdraw_method', None)
     await update.effective_message.reply_text(
-        _payment_text(update, 'withdraw_ask_name', db)
+        _payment_text(update, 'withdraw_choose_method', db),
+        reply_markup=_withdraw_method_keyboard(_user_language(update)),
     )
+    return WITHDRAW_METHOD
+
+
+def _withdraw_method_keyboard(language="en"):
+    labels = {
+        "en": ("📱 TeleBirr", "🏦 CBE (Commercial Bank of Ethiopia)"),
+        "am": ("📱 ቴሌብር", "🏦 ሲቢኢ (የኢትዮጵያ ንግድ ባንክ)"),
+        "om": ("📱 TeleBirr", "🏦 Baankii Daldalaa Itoophiyaa (CBE)"),
+        "so": ("📱 TeleBirr", "🏦 Bangiga Ganacsiga Itoobiya (CBE)"),
+        "ti": ("📱 TeleBirr", "🏦 ባንኪ ንግዲ ኢትዮጵያ (CBE)"),
+    }.get(language, ("📱 TeleBirr", "🏦 CBE (Commercial Bank of Ethiopia)"))
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(labels[0], callback_data="withdraw_method_telebirr")],
+        [InlineKeyboardButton(labels[1], callback_data="withdraw_method_cbe")],
+    ])
+
+
+async def choose_withdraw_method(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    method = query.data.removeprefix("withdraw_method_")
+    if method not in {"telebirr", "cbe"}:
+        return WITHDRAW_METHOD
+    context.user_data["withdraw_method"] = method
+    context.user_data.pop("cbe_account_number", None)
+    context.user_data.pop("withdraw_cbe_account_number", None)
+    if method == "cbe":
+        await query.edit_message_text(_payment_text(query, 'withdraw_cbe_ask_name', db))
+        return WITHDRAW_CBE_NAME
+    await query.edit_message_text(_payment_text(query, 'withdraw_ask_name', db))
     return WITHDRAW_TELEBIRR_NAME
 
 
 async def withdraw_telebirr_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data['telebirr_name'] = update.message.text.strip()
+    name = update.message.text.strip()
+    if not name:
+        await update.effective_message.reply_text(_payment_text(update, 'withdraw_ask_name', db))
+        return WITHDRAW_TELEBIRR_NAME
+    context.user_data['telebirr_name'] = name
+    context.user_data['withdraw_method'] = 'telebirr'
     uid = update.effective_user.id
     u = await user_manager.get_user(uid)
     amount = context.user_data.get('withdraw_amount', 0)
     phone = u.get('phone', '') if u else ''
     return await _process_withdraw(update, context, uid, amount, phone)
+
+
+async def withdraw_cbe_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = update.message.text.strip()
+    if not name:
+        await update.effective_message.reply_text(_payment_text(update, 'withdraw_cbe_ask_name', db))
+        return WITHDRAW_CBE_NAME
+    context.user_data['telebirr_name'] = name
+    context.user_data['withdraw_method'] = 'cbe'
+    await update.effective_message.reply_text(_payment_text(update, 'withdraw_cbe_ask_account', db))
+    return WITHDRAW_CBE_ACCOUNT
+
+
+def _normalize_cbe_account(value):
+    return re.sub(r"[\s-]+", "", str(value or ""))
+
+
+async def withdraw_cbe_account(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    account = _normalize_cbe_account(update.message.text)
+    if not account.isdigit() or not (8 <= len(account) <= 20):
+        await update.effective_message.reply_text(_payment_text(update, 'withdraw_cbe_invalid_account', db))
+        return WITHDRAW_CBE_ACCOUNT
+    context.user_data['withdraw_cbe_account_number'] = account
+    uid = update.effective_user.id
+    u = await user_manager.get_user(uid)
+    amount = context.user_data.get('withdraw_amount', 0)
+    phone = u.get('phone', '') if u else ''
+    return await _process_withdraw(update, context, uid, amount, phone)
+
+
+def _clear_withdraw_flow_data(context):
+    for key in (
+        'withdraw_amount', 'withdraw_method', 'withdraw_cbe_account_number',
+        'cbe_account_number', 'withdraw_idempotency_key',
+    ):
+        context.user_data.pop(key, None)
 
 
 async def _process_withdraw(update, context, uid, amount, phone):
@@ -997,11 +1074,17 @@ async def _process_withdraw(update, context, uid, amount, phone):
             await update.effective_message.reply_text(_payment_text(update, error_key, db, **kwargs))
             return ConversationHandler.END
 
+        payment_method = context.user_data.get('withdraw_method', 'telebirr')
+        if payment_method not in {'telebirr', 'cbe'}:
+            payment_method = 'telebirr'
+        account_holder = context.user_data.get('telebirr_name', '')
+        cbe_account_number = context.user_data.get('withdraw_cbe_account_number', '')
         withdrawal_data = {
             'userId': str(uid),
             'username': update.effective_user.username or '',
             'firstName': update.effective_user.first_name or '',
-            'telebirrName': context.user_data.get('telebirr_name', ''),
+            'telebirrName': account_holder,
+            'paymentMethod': payment_method,
             'amount': amount,
             'phone': phone,
             'status': 'pending',
@@ -1009,6 +1092,8 @@ async def _process_withdraw(update, context, uid, amount, phone):
             'processedAt': None,
             'adminNote': '',
         }
+        if payment_method == 'cbe':
+            withdrawal_data['cbeAccountNumber'] = cbe_account_number
         request_key = context.user_data.setdefault(
             'withdraw_idempotency_key',
             f"telegram:{uid}:{uuid.uuid4().hex}",
@@ -1020,15 +1105,28 @@ async def _process_withdraw(update, context, uid, amount, phone):
             error_key = f"withdraw_{created.get('error')}"
             await update.effective_message.reply_text(_payment_text(update, error_key, db), reply_markup=MAIN_KEYBOARD)
             context.user_data.pop('withdraw_idempotency_key', None)
+            _clear_withdraw_flow_data(context)
             return ConversationHandler.END
         withdrawal_id = created['withdrawal_id']
         context.user_data.pop('withdraw_idempotency_key', None)
 
     await _remove_processing_message(processing_message)
+    if payment_method == 'cbe':
+        submitted_text = _payment_text(
+            update, 'withdraw_cbe_submitted', db, amount=amount,
+            telebirr_name=account_holder, cbe_account_number=cbe_account_number,
+            withdrawal_id=withdrawal_id,
+        )
+    else:
+        submitted_text = _payment_text(
+            update, 'withdraw_submitted', db, amount=amount, phone=phone,
+            telebirr_name=account_holder, withdrawal_id=withdrawal_id,
+        )
     await update.effective_message.reply_text(
-        _payment_text(update, 'withdraw_submitted', db, amount=amount, phone=phone, withdrawal_id=withdrawal_id),
+        submitted_text,
         reply_markup=MAIN_KEYBOARD, parse_mode='Markdown',
     )
+    _clear_withdraw_flow_data(context)
 
     await _notify_admin_withdrawal(withdrawal_data, withdrawal_id, context)
     return ConversationHandler.END
@@ -1369,10 +1467,14 @@ async def _notify_admin_deposit(deposit_data, deposit_id, context):
 
 async def _notify_admin_withdrawal(withdrawal_data, withdrawal_id, context):
     try:
-        text = get_bot_text('admin_withdrawal_notification', db, language="en",
+        method = str(withdrawal_data.get('paymentMethod') or withdrawal_data.get('payment_method') or 'telebirr').lower()
+        template = 'admin_withdrawal_notification_cbe' if method == 'cbe' else 'admin_withdrawal_notification'
+        text = get_bot_text(template, db, language="en",
             first_name=withdrawal_data.get('firstName', 'Unknown'),
             username=withdrawal_data.get('username', ''),
-            telebirr_name=withdrawal_data.get('telebirrName', 'N/A'),
+            telebirr_name=withdrawal_data.get('telebirrName', withdrawal_data.get('telebirr_name', 'N/A')) or 'N/A',
+            payment_method=method.upper(),
+            cbe_account_number=withdrawal_data.get('cbeAccountNumber', withdrawal_data.get('cbe_account_number', 'N/A')) or 'N/A',
             amount=withdrawal_data.get('amount', 0),
             phone=withdrawal_data.get('phone', 'N/A'),
             withdrawal_id=withdrawal_id,
@@ -1489,7 +1591,9 @@ async def admin_approve_withdraw(update: Update, context: ContextTypes.DEFAULT_T
         amount = settled.get('amount', 0)
         if user_id:
             try:
-                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text('withdraw_approved', db, language=await _language_for_id(user_id), amount=amount))
+                method = settled.get('payment_method') or 'telebirr'
+                template = 'withdraw_approved_cbe' if method == 'cbe' else 'withdraw_approved'
+                await context.bot.send_message(chat_id=int(user_id), text=get_bot_text(template, db, language=await _language_for_id(user_id), amount=amount, cbe_account_number=settled.get('cbe_account_number', '')))
             except Exception:
                 pass
         await query.edit_message_text(get_bot_text('admin_withdrawal_approved', db, language=_user_language(update), first_name=settled.get('first_name', '?'), amount=amount))
@@ -1717,7 +1821,10 @@ def create_application():
         per_message=False,
         states={
             WITHDRAW_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, withdraw_amount)],
+            WITHDRAW_METHOD: [CallbackQueryHandler(choose_withdraw_method, pattern="^withdraw_method_(telebirr|cbe)$")],
             WITHDRAW_TELEBIRR_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, withdraw_telebirr_name)],
+            WITHDRAW_CBE_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, withdraw_cbe_name)],
+            WITHDRAW_CBE_ACCOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, withdraw_cbe_account)],
         },
         fallbacks=[
             CommandHandler("withdraw", handle_withdraw),

@@ -252,6 +252,7 @@ _GATEWAY_FIELD_ALIASES = {
     "firstName": "first_name",
     "telebirrName": "telebirr_name",
     "paymentMethod": "payment_method",
+    "cbeAccountNumber": "cbe_account_number",
     "transactionId": "transaction_id",
     "senderName": "sender_name",
     "idempotencyKey": "idempotency_key",

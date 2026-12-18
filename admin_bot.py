@@ -87,10 +87,14 @@ async def withdrawals(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for doc in pending:
         w = doc.to_dict()
         wid = doc.id
-        text = get_bot_text('admin_withdrawal_notification', db,
+        method = str(w.get('paymentMethod') or w.get('payment_method') or 'telebirr').lower()
+        template = 'admin_withdrawal_notification_cbe' if method == 'cbe' else 'admin_withdrawal_notification'
+        text = get_bot_text(template, db,
             first_name=w.get('firstName', '?'),
             username=w.get('username', '?'),
-            telebirr_name=w.get('telebirrName', 'N/A'),
+            telebirr_name=w.get('telebirrName', w.get('telebirr_name', 'N/A')) or 'N/A',
+            payment_method=method.upper(),
+            cbe_account_number=w.get('cbeAccountNumber', w.get('cbe_account_number', 'N/A')) or 'N/A',
             amount=w.get('amount', 0),
             phone=w.get('phone', 'N/A'),
             withdrawal_id=wid,
@@ -212,6 +216,7 @@ async def _process_withdrawal_impl(wid, status, query, context):
         data = {"firstName": settled.get("first_name", "?")}
         user_id = settled.get("user_id")
         amount = settled.get("amount", 0)
+        method = settled.get("payment_method") or "telebirr"
 
         # Notify user
         try:
@@ -219,21 +224,23 @@ async def _process_withdrawal_impl(wid, status, query, context):
             from config import BOT_TOKEN
             bot = Bot(token=BOT_TOKEN)
             if status == "approved" and user_id:
+                template = 'withdraw_approved_cbe' if method == 'cbe' else 'withdraw_approved'
                 await bot.send_message(
                     chat_id=int(user_id),
-                    text=get_bot_text('withdraw_approved', db, amount=amount),
+                    text=get_bot_text(template, db, amount=amount, cbe_account_number=settled.get("cbe_account_number", "")),
                 )
             elif user_id:
                 await bot.send_message(
                     chat_id=int(user_id),
-                    text=get_bot_text('withdraw_rejected', db),
+                    text=get_bot_text('withdraw_rejected', db, amount=amount),
                 )
         except Exception as e:
             logger.error(f"Failed to notify user {user_id}: {e}")
 
+        method_line = "CBE" if method == "cbe" else "TeleBirr"
         await query.edit_message_text(
             f"{'✅' if status == 'approved' else '❌'} Withdrawal {status}\n"
-            f"User: {data.get('firstName', '?')} | {amount} ETB"
+            f"User: {data.get('firstName', '?')} | {amount} ETB | {method_line}"
         )
 
     except Exception as e:

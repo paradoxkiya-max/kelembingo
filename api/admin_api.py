@@ -1,4 +1,5 @@
 import os
+import re
 import math
 import random
 import asyncio
@@ -2108,22 +2109,47 @@ async def _notify_admin_deposit_web(deposit_data: dict, deposit_id: str):
         logger.warning(f"[NotifyAdminDeposit] Error: {e}")
 
 
+def _normalize_withdrawal_method(value) -> str:
+    method = str(value or "telebirr").strip().lower()
+    return method if method in {"telebirr", "cbe"} else ""
+
+
+def _normalize_cbe_account(value) -> str:
+    return re.sub(r"[\s-]+", "", str(value or ""))
+
+
+def _valid_cbe_account(value: str) -> bool:
+    return bool(value) and value.isdigit() and 8 <= len(value) <= 20
+
+
 async def _notify_admin_withdrawal_web(withdrawal_data: dict, withdrawal_id: str):
     try:
         from config import ADMIN_BOT_TOKEN, ADMIN_CHAT_ID
         if not ADMIN_BOT_TOKEN or not ADMIN_CHAT_ID:
             return
-        text = (
-            f"🎰 *New Withdrawal Request*\n\n"
-            f"👤 User: {withdrawal_data.get('firstName', 'Unknown')} (@{withdrawal_data.get('username', '')})\n"
-            f"🆔 ID: `{withdrawal_data.get('userId')}`\n"
-            f"💰 Amount: *{withdrawal_data.get('amount', 0)} ETB*\n"
-            f"📱 Phone: {withdrawal_data.get('phone', '')}\n"
-            f"📛 TeleBirr: {withdrawal_data.get('telebirrName', '')}\n"
-            f"🔗 ID: `{withdrawal_id}`"
+        method = str(withdrawal_data.get('paymentMethod') or withdrawal_data.get('payment_method') or 'telebirr').lower()
+        template = 'admin_withdrawal_notification_cbe' if method == 'cbe' else 'admin_withdrawal_notification'
+        text = get_bot_text(
+            template,
+            db,
+            language="en",
+            first_name=withdrawal_data.get('firstName', 'Unknown'),
+            username=withdrawal_data.get('username', ''),
+            telebirr_name=withdrawal_data.get('telebirrName', withdrawal_data.get('telebirr_name', 'N/A')) or 'N/A',
+            payment_method=method.upper(),
+            cbe_account_number=withdrawal_data.get('cbeAccountNumber', withdrawal_data.get('cbe_account_number', 'N/A')) or 'N/A',
+            amount=withdrawal_data.get('amount', 0),
+            phone=withdrawal_data.get('phone', 'N/A') or 'N/A',
+            withdrawal_id=withdrawal_id,
+            timestamp=datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC'),
         )
+        from telegram import InlineKeyboardMarkup, InlineKeyboardButton
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Approve", callback_data=f"approve_withdraw_{withdrawal_id}"),
+             InlineKeyboardButton("❌ Reject", callback_data=f"reject_withdraw_{withdrawal_id}")],
+        ])
         bot = Bot(token=ADMIN_BOT_TOKEN)
-        await bot.send_message(chat_id=int(ADMIN_CHAT_ID), text=text, parse_mode='Markdown')
+        await bot.send_message(chat_id=int(ADMIN_CHAT_ID), text=text, parse_mode='Markdown', reply_markup=kb)
     except Exception as exc:
         logger.warning("[NotifyAdminWithdrawal] Error: %s", exc)
 
@@ -2172,6 +2198,8 @@ class InternalWithdrawalCreateRequest(BaseModel):
     amount: float
     phone: str
     telebirr_name: str = ""
+    payment_method: str = "telebirr"
+    cbe_account_number: str = ""
     idempotency_key: Optional[str] = None
 
 
@@ -2257,20 +2285,34 @@ async def internal_create_withdrawal(req: InternalWithdrawalCreateRequest, reque
     """Debit and create one pending withdrawal on the gateway database."""
     _require_internal(request)
     from settlement import create_withdrawal
+    payment_method = _normalize_withdrawal_method(req.payment_method)
+    if not payment_method:
+        raise HTTPException(status_code=400, detail="invalid_payment_method")
+    phone = req.phone.strip()
+    if not phone:
+        raise HTTPException(status_code=400, detail="no_phone")
+    cbe_account = _normalize_cbe_account(req.cbe_account_number)
+    holder_name = req.telebirr_name.strip()
+    if payment_method == "cbe":
+        if not holder_name:
+            raise HTTPException(status_code=400, detail="no_name")
+        if not _valid_cbe_account(cbe_account):
+            raise HTTPException(status_code=400, detail="invalid_cbe_account")
     data = {
         "userId": str(req.user_id),
         "username": req.username,
         "firstName": req.first_name,
         "amount": req.amount,
-        "phone": req.phone.strip(),
-        "telebirr_name": req.telebirr_name.strip(),
+        "phone": phone,
+        "telebirrName": holder_name,
+        "paymentMethod": payment_method,
         "status": "pending",
         "createdAt": datetime.now(tz=timezone.utc),
         "processedAt": None,
         "adminNote": "",
     }
-    if not data["phone"]:
-        raise HTTPException(status_code=400, detail="no_phone")
+    if payment_method == "cbe":
+        data["cbeAccountNumber"] = cbe_account
     result = await _db(lambda: create_withdrawal(db, data, req.idempotency_key))
     if not result.get("ok"):
         return result
@@ -2360,16 +2402,17 @@ async def get_deposit_config(user_id: int, request: Request):
     """Return the live web deposit settings and guardrails used by the Telegram bot flow."""
     if _actor_user_id(request, user_id) != user_id:
         raise HTTPException(status_code=403, detail="Forbidden")
-    user, pending_count, admin_online, phone, minimum_amount, name_prompt, amount_prompt, minimum_text, send_to = await asyncio.gather(
+    user, pending_count, admin_online, phone, telebirr_account_name, minimum_amount, name_prompt, amount_prompt, minimum_text, send_to = await asyncio.gather(
         asyncio.to_thread(_read_user_sync, user_id),
         asyncio.to_thread(_get_pending_deposit_count, user_id),
         asyncio.to_thread(_is_admin_online_sync),
         asyncio.to_thread(get_bot_text, 'deposit_phone', db),
+        asyncio.to_thread(get_bot_text, 'deposit_telebirr_account_name', db),
         asyncio.to_thread(get_config_value, 'cfg_min_deposit', db, int),
         asyncio.to_thread(get_bot_text, 'deposit_ask_name', db),
         asyncio.to_thread(get_bot_text, 'deposit_ask_amount', db),
         asyncio.to_thread(get_bot_text, 'deposit_min_amount', db),
-        asyncio.to_thread(get_bot_text, 'deposit_send_to', db, amount='{amount}', phone='{phone}'),
+        asyncio.to_thread(get_bot_text, 'deposit_send_to', db, amount='{amount}', phone='{phone}', account_name=telebirr_account_name or get_bot_text('deposit_cbe_account_name', db)),
     )
     minimum_amount = float(minimum_amount or 10)
     texts = {
@@ -2495,6 +2538,8 @@ class WithdrawalCreateRequest(BaseModel):
     amount: float
     phone: str
     telebirr_name: str
+    payment_method: str = "telebirr"
+    cbe_account_number: str = ""
 
 
 @app.post("/api/withdrawals/create")
@@ -2518,18 +2563,25 @@ async def create_withdrawal(req: WithdrawalCreateRequest, request: Request):
     if not validation.get('ok'):
         return {"ok": False, **validation}
 
+    payment_method = _normalize_withdrawal_method(req.payment_method)
+    if not payment_method:
+        raise HTTPException(status_code=400, detail="invalid_payment_method")
     phone = (req.phone or '').strip()
     telebirr_name = (req.telebirr_name or '').strip()
     if not phone:
         raise HTTPException(status_code=400, detail="no_phone")
     if not telebirr_name:
         raise HTTPException(status_code=400, detail="no_name")
+    cbe_account = _normalize_cbe_account(req.cbe_account_number)
+    if payment_method == "cbe" and not _valid_cbe_account(cbe_account):
+        raise HTTPException(status_code=400, detail="invalid_cbe_account")
 
     withdrawal_data = {
         'userId': str(user_id),
         'username': user.get('username', ''),
         'firstName': user.get('first_name', 'Unknown'),
         'telebirrName': telebirr_name,
+        'paymentMethod': payment_method,
         'amount': amount,
         'phone': phone,
         'status': 'pending',
@@ -2537,6 +2589,8 @@ async def create_withdrawal(req: WithdrawalCreateRequest, request: Request):
         'processedAt': None,
         'adminNote': '',
     }
+    if payment_method == 'cbe':
+        withdrawal_data['cbeAccountNumber'] = cbe_account
     from settlement import create_withdrawal
     result = await _db(lambda: create_withdrawal(
         db,
@@ -2615,6 +2669,8 @@ class WithdrawalNotifyRequest(BaseModel):
     amount: int
     phone: str
     telebirr_name: str
+    payment_method: str = "telebirr"
+    cbe_account_number: str = ""
 
 
 @app.post("/api/admin/withdrawals/notify")
@@ -2624,15 +2680,28 @@ async def notify_admin_withdrawal(req: WithdrawalNotifyRequest):
         from config import ADMIN_BOT_TOKEN, ADMIN_CHAT_ID
         if ADMIN_BOT_TOKEN and ADMIN_CHAT_ID:
             import httpx
-            text = (
-                f"🎰 *New Withdrawal Request*\n\n"
-                f"👤 User: {req.first_name} (@{req.username})\n"
-                f"🆔 ID: `{req.user_id}`\n"
-                f"💰 Amount: *{req.amount} ETB*\n"
-                f"📱 Phone: {req.phone}\n"
-                f"📛 TeleBirr: {req.telebirr_name}\n"
-                f"📋 ID: `{req.withdrawal_id}`"
-            )
+            method = _normalize_withdrawal_method(req.payment_method) or "telebirr"
+            if method == "cbe":
+                text = (
+                    f"🏦 *New Withdrawal Request (CBE)*\n\n"
+                    f"👤 User: {req.first_name} (@{req.username})\n"
+                    f"🆔 ID: `{req.user_id}`\n"
+                    f"👤 Account holder: {req.telebirr_name}\n"
+                    f"🏦 CBE account: `{req.cbe_account_number}`\n"
+                    f"💰 Amount: *{req.amount} ETB*\n"
+                    f"📱 Phone: {req.phone}\n"
+                    f"📋 ID: `{req.withdrawal_id}`"
+                )
+            else:
+                text = (
+                    f"🎰 *New Withdrawal Request*\n\n"
+                    f"👤 User: {req.first_name} (@{req.username})\n"
+                    f"🆔 ID: `{req.user_id}`\n"
+                    f"💰 Amount: *{req.amount} ETB*\n"
+                    f"📱 Phone: {req.phone}\n"
+                    f"📛 TeleBirr: {req.telebirr_name}\n"
+                    f"📋 ID: `{req.withdrawal_id}`"
+                )
             keyboard = {
                 "inline_keyboard": [
                     [
@@ -2680,9 +2749,11 @@ async def admin_approve_withdrawal(withdrawal_id: str, req: DepositActionRequest
     try:
         from handlers.bot_content import get_bot_text
         bot = Bot(token=BOT_TOKEN)
+        method = result.get("payment_method") or "telebirr"
+        template = "withdraw_approved_cbe" if method == "cbe" else "withdraw_approved"
         await bot.send_message(
             chat_id=int(user_id),
-            text=get_bot_text("withdraw_approved", db, amount=amount)
+            text=get_bot_text(template, db, amount=amount, cbe_account_number=result.get("cbe_account_number", ""))
         )
     except Exception:
         pass

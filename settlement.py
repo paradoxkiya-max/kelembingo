@@ -19,12 +19,16 @@ def _already_processed(data):
 
 
 def _settlement_result(data, user_id, amount, status):
+    payment_method = str(data.get("paymentMethod") or data.get("payment_method") or "telebirr").lower()
     return {
         "ok": True,
         "user_id": user_id,
         "amount": amount,
         "status": status,
         "first_name": data.get("firstName", "?"),
+        "payment_method": payment_method,
+        "cbe_account_number": data.get("cbeAccountNumber") or data.get("cbe_account_number") or "",
+        "telebirr_name": data.get("telebirrName") or data.get("telebirr_name") or "",
     }
 
 
@@ -751,12 +755,14 @@ def create_withdrawal(db, withdrawal_data, idempotency_key=None):
             "createdAt": withdrawal_data.get("createdAt") or datetime.now(tz=timezone.utc),
             "processedAt": None,
         })
+        payment_method = str(withdrawal_data.get("paymentMethod") or "telebirr").lower()
         return {
             "ok": True,
             "withdrawal_id": withdrawal_ref.id,
             "status": "pending",
             "amount": amount,
             "phone": withdrawal_data.get("phone", ""),
+            "payment_method": payment_method,
             "user_id": user_id,
         }
 
