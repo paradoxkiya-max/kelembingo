@@ -3,6 +3,7 @@
 import { Gamepad2, History as HistoryIcon, MoreVertical, Settings as SettingsIcon, UserRound, WalletCards, X } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useEffect, useState } from "react";
+import { callerVoice } from "@/lib/bingoVoice";
 import { getPlayerLanguage, playerCopy, type PlayerLanguage } from "@/lib/playerPreferences";
 
 const navItems = [
@@ -27,6 +28,24 @@ export default function PlayerShell({ children }: { children: React.ReactNode })
     const sync = () => setLanguage(getPlayerLanguage());
     window.addEventListener("aki-bingo:preferences", sync);
     return () => window.removeEventListener("aki-bingo:preferences", sync);
+  }, []);
+  // Start warming the caller clips as soon as the player enters the app, so
+  // loading is already underway before they reach the selection screen.
+  useEffect(() => {
+    callerVoice.preloadAll();
+  }, []);
+  // Unlock audio on the very first interaction anywhere in the player app so
+  // the first call is never blocked waiting for a later gesture.
+  useEffect(() => {
+    const unlock = () => callerVoice.unlock();
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("touchstart", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("touchstart", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
   }, []);
   const immersive = location === "/select" || location === "/game";
 

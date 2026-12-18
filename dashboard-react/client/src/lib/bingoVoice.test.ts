@@ -4,10 +4,15 @@ const harness = vi.hoisted(() => {
   type Listener = () => void;
   const state = {
     played: [] as string[],
+    stopped: [] as string[],
+    playedUnloaded: false,
     autoEnd: true,
     alwaysFail: new Set<string>(),
     failOnce: new Set<string>(),
+    loadFailOnce: new Set<string>(),
+    loadAlwaysFail: new Set<string>(),
     attempts: new Map<string, number>(),
+    loadAttempts: new Map<string, number>(),
   };
   class FakeHowl {
     static instances: FakeHowl[] = [];
@@ -15,7 +20,8 @@ const harness = vi.hoisted(() => {
     volumeValue: number;
     private listeners = new Map<string, Set<Listener>>();
     private loaded = false;
-    constructor(public options: { src?: string[]; volume?: number } = {}) {
+    private loading = false;
+    constructor(public options: { src?: string[]; volume?: number; preload?: boolean | string } = {}) {
       this.src = String(options?.src?.[0] ?? "");
       this.volumeValue = options?.volume ?? 1;
       FakeHowl.instances.push(this);
@@ -29,6 +35,7 @@ const harness = vi.hoisted(() => {
       this.listeners.get(event)?.delete(fn);
     }
     play() {
+      if (this.state() !== "loaded") state.playedUnloaded = true;
       state.played.push(this.src);
       const attempt = (state.attempts.get(this.src) ?? 0) + 1;
       state.attempts.set(this.src, attempt);
@@ -44,14 +51,35 @@ const harness = vi.hoisted(() => {
       return 1;
     }
     state() {
-      return this.loaded ? "loaded" : "unloaded";
+      return this.loaded ? "loaded" : this.loading ? "loading" : "unloaded";
     }
     load() {
-      this.loaded = true;
-      queueMicrotask(() => this.emit("load"));
+      if (this.loaded || this.loading) return this;
+      this.loading = true;
+      const attempt = (state.loadAttempts.get(this.src) ?? 0) + 1;
+      state.loadAttempts.set(this.src, attempt);
+      if (state.loadAlwaysFail.has(this.src) || (state.loadFailOnce.has(this.src) && attempt === 1)) {
+        queueMicrotask(() => {
+          this.loading = false;
+          this.emit("loaderror");
+        });
+        return this;
+      }
+      queueMicrotask(() => {
+        this.loading = false;
+        this.loaded = true;
+        this.emit("load");
+      });
       return this;
     }
-    stop() {}
+    stop() {
+      state.stopped.push(this.src);
+    }
+    unload() {
+      this.loaded = false;
+      this.loading = false;
+      return null;
+    }
     private emit(event: string) {
       for (const fn of [...(this.listeners.get(event) ?? [])]) fn();
     }
@@ -72,10 +100,15 @@ import {
 
 beforeEach(() => {
   harness.state.played = [];
+  harness.state.stopped = [];
+  harness.state.playedUnloaded = false;
   harness.state.autoEnd = true;
   harness.state.alwaysFail.clear();
   harness.state.failOnce.clear();
+  harness.state.loadFailOnce.clear();
+  harness.state.loadAlwaysFail.clear();
   harness.state.attempts.clear();
+  harness.state.loadAttempts.clear();
   harness.FakeHowl.instances = [];
   harness.howler.ctx.state = "running";
   harness.howler.ctx.resume = () => {};
@@ -109,11 +142,12 @@ describe("bingo caller voice", () => {
     }
   });
 
-  it("announces every call in order", async () => {
+  it("announces every call in order after the clip is loaded", async () => {
     const player = new BingoVoicePlayer();
     for (const number of [2, 17, 32]) await player.enqueueNumber(number);
 
     expect(harness.state.played).toEqual([2, 17, 32].map(bingoCallAudioPath));
+    expect(harness.state.playedUnloaded).toBe(false);
     player.stop();
   });
 
@@ -123,6 +157,7 @@ describe("bingo caller voice", () => {
     await Promise.all(numbers.map((number) => player.enqueueNumber(number)));
 
     expect(harness.state.played).toEqual(numbers.map(bingoCallAudioPath));
+    expect(harness.state.playedUnloaded).toBe(false);
     player.stop();
   });
 
@@ -140,17 +175,45 @@ describe("bingo caller voice", () => {
     player.stop();
   });
 
-  it("moves on when a clip stalls instead of blocking the queue", async () => {
+  it("retries a playback error instead of skipping the call", async () => {
+    harness.state.failOnce.add(bingoCallAudioPath(2));
+    const player = new BingoVoicePlayer();
+    await player.enqueueNumber(2);
+
+    expect(harness.state.played).toEqual([bingoCallAudioPath(2), bingoCallAudioPath(2)]);
+    expect(harness.state.attempts.get(bingoCallAudioPath(2))).toBe(2);
+    player.stop();
+  });
+
+  it("reloads a clip after a load error and still plays the call", async () => {
+    harness.state.loadFailOnce.add(bingoCallAudioPath(2));
+    const player = new BingoVoicePlayer();
+    await player.enqueueNumber(2);
+
+    expect(harness.state.played).toEqual([bingoCallAudioPath(2)]);
+    expect(harness.state.loadAttempts.get(bingoCallAudioPath(2))).toBe(2);
+    player.stop();
+  });
+
+  it("stops and retries a stalled clip before moving the queue on", async () => {
     vi.useFakeTimers();
     harness.state.autoEnd = false;
     const player = new BingoVoicePlayer();
     const first = player.enqueueNumber(2);
     const second = player.enqueueNumber(17);
 
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(harness.state.played).toEqual([bingoCallAudioPath(2), bingoCallAudioPath(17)]);
-    player.stop();
+    await vi.advanceTimersByTimeAsync(40_000);
     await Promise.all([first, second]);
+
+    expect(harness.state.played).toEqual([
+      ...Array.from({ length: 3 }, () => bingoCallAudioPath(2)),
+      ...Array.from({ length: 3 }, () => bingoCallAudioPath(17)),
+    ]);
+    expect(harness.state.stopped).toEqual([
+      ...Array.from({ length: 3 }, () => bingoCallAudioPath(2)),
+      ...Array.from({ length: 3 }, () => bingoCallAudioPath(17)),
+    ]);
+    player.stop();
   });
 
   it("preloads all caller clips during selection", async () => {
@@ -171,6 +234,7 @@ describe("bingo caller voice", () => {
     await Promise.all([first, second, idle]);
 
     expect(harness.state.played).toEqual([bingoCallAudioPath(2)]);
+    expect(harness.state.stopped).toEqual([bingoCallAudioPath(2)]);
   });
 
   it("resumes the audio context and plays a silent clip once, inside a gesture", () => {

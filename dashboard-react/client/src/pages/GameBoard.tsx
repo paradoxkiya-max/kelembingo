@@ -188,12 +188,17 @@ export default function GameBoard() {
       previousCalled.current = null;
       return;
     }
-    if (previous !== null && calledNumbers.length > previous.length && voice) {
-      for (const number of calledNumbers.slice(previous.length)) {
-        if (Number.isInteger(number) && number >= 1 && number <= 75) void voicePlayer.current?.enqueueNumber(number);
+    if (previous !== null && voice) {
+      const announced = new Set(previous);
+      for (const number of calledNumbers) {
+        if (Number.isInteger(number) && number >= 1 && number <= 75 && !announced.has(number)) {
+          announced.add(number);
+          void voicePlayer.current?.enqueueNumber(number);
+        }
       }
     }
-    previousCalled.current = calledNumbers;
+    // A lagging snapshot must never make an already-announced number look new.
+    previousCalled.current = previous === null || calledNumbers.length >= previous.length ? calledNumbers : previous;
   }, [audioSessionId, calledNumbers, round, roundId, voice]);
 
   useEffect(() => {

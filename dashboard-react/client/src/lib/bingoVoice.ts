@@ -4,8 +4,12 @@ export const BINGO_LETTERS = ["B", "I", "N", "G", "O"] as const;
 export const BINGO_NUMBER_COUNT = 75;
 
 // Give slow mobile-data requests time to load before abandoning a clip.
-const STALL_TIMEOUT_MS = 15_000;
-const PRELOAD_CONCURRENCY = 4;
+const LOAD_TIMEOUT_MS = 8_000;
+// Every clip is shorter than three seconds; a started clip that never ends is
+// stopped and retried instead of being left behind as a late "ghost" call.
+const PLAY_TIMEOUT_MS = 6_000;
+const PRELOAD_CONCURRENCY = 8;
+const MAX_PLAY_ATTEMPTS = 3;
 // Silent clip: playing it inside a gesture activates the audio context.
 const SILENT_MP3 =
   "data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA//////////////////////////////////////////////////////////////////8AAAA8TEFNRTMuOThyAc0AAAAAAAAAABSAJAJAQgAAgAAAA8AAB+0BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//uQxAAAAANIAAAAAgAAAAA";
@@ -34,6 +38,8 @@ export function bingoWinAudioPath(): string {
 }
 
 type ClipKind = "call" | "win";
+type LoadResult = "loaded" | "error" | "timeout" | "cancelled";
+type PlayResult = "ended" | "failed" | "stalled" | "cancelled";
 
 interface QueuedClip {
   kind: ClipKind;
@@ -46,16 +52,19 @@ interface QueuedClip {
  * Plays the prerecorded caller voice, one complete announcement at a time.
  *
  * Built on Howler like the reference project: the clips are decoded once into
- * memory (preloaded while the player is still choosing cards), the win jingle
- * is ready from the start, and the audio context is unlocked on the first
- * gesture. Calls play sequentially; the queue does not discard calls that
- * arrive while a clip is loading or playing.
+ * memory (preloaded as soon as the player enters the site), the win jingle is
+ * ready from the start, and the audio context is unlocked on the first gesture.
+ * Calls play strictly in order: a clip is fully loaded before playback starts,
+ * transient failures are retried, and a stalled clip is stopped before moving
+ * on so it can never play late over a later call.
  */
 export class BingoVoicePlayer {
   private readonly clips = new Map<string, Howl>();
-  private readonly winClip: Howl;
+  private winClip: Howl;
+  private unlockClip: Howl | null = null;
   private pending: QueuedClip[] = [];
   private idleResolvers: (() => void)[] = [];
+  private loadWaitCancels = new Set<() => void>();
   private pumping = false;
   private active: Howl | null = null;
   private activeId: number | null = null;
@@ -66,7 +75,11 @@ export class BingoVoicePlayer {
   private preloadTask: Promise<void> | null = null;
 
   constructor() {
-    this.winClip = new Howl({
+    this.winClip = this.createWinClip();
+  }
+
+  private createWinClip(): Howl {
+    return new Howl({
       src: [bingoWinAudioPath()],
       preload: true,
       volume: 0.9,
@@ -74,22 +87,32 @@ export class BingoVoicePlayer {
   }
 
   /**
-   * Load call clips during selection with bounded network concurrency.
+   * Load call clips as soon as the app opens with bounded network concurrency.
    */
   preloadAll(): Promise<void> {
     if (this.preloadTask) return this.preloadTask;
     const numbers = Array.from({ length: BINGO_NUMBER_COUNT }, (_, index) => index + 1);
     let cursor = 0;
-    this.preloadTask = Promise.all(
-      Array.from({ length: PRELOAD_CONCURRENCY }, async () => {
-        while (cursor < numbers.length) {
-          const number = numbers[cursor++];
-          await this.loadClip(this.clipFor(number));
+    const worker = async () => {
+      while (cursor < numbers.length) {
+        const number = numbers[cursor++];
+        const path = bingoCallAudioPath(number);
+        for (let attempt = 0; attempt < MAX_PLAY_ATTEMPTS; attempt += 1) {
+          const sound = this.clipFor(number);
+          const result = await this.waitForLoad(sound, LOAD_TIMEOUT_MS);
+          if (result === "loaded" || result === "timeout") break;
+          this.discardClip(path, sound);
         }
-      }),
-    ).then(() => undefined).finally(() => {
-      this.preloadTask = null;
-    });
+        // A timeout leaves the request in flight in the map so the next wait
+        // (or the game call) can finish loading the same clip instead of
+        // starting a duplicate request.
+      }
+    };
+    this.preloadTask = Promise.all(Array.from({ length: PRELOAD_CONCURRENCY }, worker))
+      .then(() => undefined)
+      .finally(() => {
+        this.preloadTask = null;
+      });
     return this.preloadTask;
   }
 
@@ -105,28 +128,39 @@ export class BingoVoicePlayer {
   /**
    * Call from a user gesture before the first call. WebViews refuse audio
    * that was never started inside a gesture; resuming the context and playing
-   * a silent clip is the activation they accept. Safe to call repeatedly: it
-   * only counts as unlocked once the clip actually starts.
+   * a silent clip is the activation they accept. Safe to call repeatedly and
+   * also recovers if the device suspends audio while the app is open.
    */
   unlock(): void {
-    if (this.unlocked || this.unlocking) return;
+    const ctx = Howler.ctx;
+    if (this.unlocked && (!ctx || ctx.state === "running")) return;
+    if (this.unlocking) return;
     this.unlocking = true;
     try {
-      if (Howler.ctx && Howler.ctx.state !== "running") void Howler.ctx.resume();
-      const silent = new Howl({
-        src: [SILENT_MP3],
-        volume: 0,
-        preload: true,
-        onplay: () => {
-          this.unlocked = true;
-          this.unlocking = false;
-        },
-        onplayerror: () => {
-          // A blocked gesture must not end the attempts.
-          this.unlocking = false;
-        },
-      });
-      silent.play();
+      if (ctx && ctx.state !== "running") {
+        const autoResume = (Howler as unknown as { _autoResume?: () => void })._autoResume;
+        if (typeof autoResume === "function") autoResume.call(Howler);
+        else void ctx.resume();
+      }
+      if (!this.unlockClip) {
+        this.unlockClip = new Howl({
+          src: [SILENT_MP3],
+          volume: 0,
+          preload: true,
+          onplay: () => {
+            this.unlocked = true;
+            this.unlocking = false;
+          },
+          onplayerror: () => {
+            // A blocked gesture must not end future unlock attempts.
+            this.unlocking = false;
+          },
+          onloaderror: () => {
+            this.unlocking = false;
+          },
+        });
+      }
+      this.unlockClip.play();
     } catch {
       this.unlocking = false;
       // Audio stays optional; the game never depends on it.
@@ -143,18 +177,24 @@ export class BingoVoicePlayer {
     const waiting = this.pending;
     this.pending = [];
     for (const clip of waiting) clip.resolve();
-    // Settle the playing clip now: a stopped Howl never fires "end", and the
-    // queue must not wait for its stall timeout.
-    this.activeFinish?.();
-    if (this.active && this.activeId !== null) {
+    const cancels = Array.from(this.loadWaitCancels);
+    this.loadWaitCancels.clear();
+    for (const cancelLoad of cancels) cancelLoad();
+    const active = this.active;
+    const activeId = this.activeId;
+    const finish = this.activeFinish;
+    this.active = null;
+    this.activeId = null;
+    this.activeFinish = null;
+    if (finish) {
+      finish();
+    } else if (active && activeId !== null) {
       try {
-        this.active.stop(this.activeId);
+        active.stop(activeId);
       } catch {
         // Already stopped or never started.
       }
     }
-    this.active = null;
-    this.activeId = null;
   }
 
   private clipFor(number: number): Howl {
@@ -165,37 +205,81 @@ export class BingoVoicePlayer {
         src: [path],
         preload: false,
         volume: 0.8,
-        // A broken file is retried next time instead of staying cached.
-        onloaderror: () => this.clips.delete(path),
+        // A broken file is dropped so the next attempt loads a fresh copy.
+        onloaderror: () => {
+          if (this.clips.get(path) === clip) this.clips.delete(path);
+        },
       });
       this.clips.set(path, clip);
     }
     return clip;
   }
 
-  private loadClip(sound: Howl): Promise<void> {
-    if (sound.state() === "loaded") return Promise.resolve();
+  private primeClip(number: number): void {
+    const sound = this.clipFor(number);
+    if (sound.state() === "unloaded") {
+      try {
+        sound.load();
+      } catch {
+        // waitForLoad will retry when this call's turn arrives.
+      }
+    }
+  }
+
+  private discardClip(path: string, sound: Howl): void {
+    if (this.clips.get(path) === sound) this.clips.delete(path);
+    try {
+      sound.unload();
+    } catch {
+      // The loader may have already torn this sound down.
+    }
+  }
+
+  private replaceWinClip(sound: Howl): void {
+    if (this.winClip !== sound) return;
+    this.winClip = this.createWinClip();
+    try {
+      sound.unload();
+    } catch {
+      // Already unloaded.
+    }
+  }
+
+  private waitForLoad(sound: Howl, timeoutMs: number, cancellable = false): Promise<LoadResult> {
+    if (sound.state() === "loaded") return Promise.resolve("loaded");
     return new Promise((resolve) => {
       let settled = false;
-      let timeout: number;
-      const finish = () => {
+      let timeout: number | undefined;
+      const finish = (result: LoadResult) => {
         if (settled) return;
         settled = true;
-        window.clearTimeout(timeout);
-        sound.off("load", finish);
-        sound.off("loaderror", finish);
-        resolve();
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        sound.off("load", onLoad);
+        sound.off("loaderror", onError);
+        if (cancellable) this.loadWaitCancels.delete(cancel);
+        resolve(result);
       };
-      timeout = window.setTimeout(finish, STALL_TIMEOUT_MS);
-      sound.once("load", finish);
-      sound.once("loaderror", finish);
-      sound.load();
+      const onLoad = () => finish("loaded");
+      const onError = () => finish("error");
+      const cancel = () => finish("cancelled");
+      sound.once("load", onLoad);
+      sound.once("loaderror", onError);
+      if (cancellable) this.loadWaitCancels.add(cancel);
+      if (sound.state() === "unloaded") {
+        try {
+          sound.load();
+        } catch {
+          finish("error");
+          return;
+        }
+      }
+      if (!settled) timeout = window.setTimeout(() => finish("timeout"), timeoutMs);
     });
   }
 
   private enqueue(kind: ClipKind, number?: number): Promise<void> {
     const generation = this.generation;
-    if (kind === "call" && number !== undefined) this.clipFor(number);
+    if (kind === "call" && number !== undefined) this.primeClip(number);
     return new Promise((resolve) => {
       this.pending.push({ kind, number, generation, resolve });
       void this.pump();
@@ -212,8 +296,7 @@ export class BingoVoicePlayer {
           clip.resolve();
           continue;
         }
-        const sound = clip.kind === "win" ? this.winClip : this.clipFor(clip.number!);
-        await this.play(sound, clip.generation);
+        await this.playClip(clip.kind, clip.number, clip.generation);
         clip.resolve();
       }
     } finally {
@@ -226,48 +309,90 @@ export class BingoVoicePlayer {
     }
   }
 
-  /** Resolves when the clip ends, fails, or stalls - never overlaps the next. */
-  private play(sound: Howl, generation: number): Promise<void> {
+  private async playClip(kind: ClipKind, number: number | undefined, generation: number): Promise<void> {
+    for (let attempt = 0; attempt < MAX_PLAY_ATTEMPTS; attempt += 1) {
+      if (generation !== this.generation) return;
+      const path = kind === "win" ? bingoWinAudioPath() : bingoCallAudioPath(number!);
+      const sound = kind === "win" ? this.winClip : this.clipFor(number!);
+      const loadResult = await this.waitForLoad(sound, LOAD_TIMEOUT_MS, true);
+      if (generation !== this.generation || loadResult === "cancelled") return;
+      if (loadResult !== "loaded") {
+        if (loadResult === "error") {
+          if (kind === "win") this.replaceWinClip(sound);
+          else this.discardClip(path, sound);
+        }
+        continue;
+      }
+      const result = await this.playLoaded(sound, generation);
+      if (generation !== this.generation || result === "ended" || result === "cancelled") return;
+      // Failed or stalled playback is retried strictly; a loaded clip is
+      // reused (no re-download), while a clip that lost its buffer is reloaded.
+      if (sound.state() !== "loaded") {
+        if (kind === "win") this.replaceWinClip(sound);
+        else this.discardClip(path, sound);
+      }
+    }
+  }
+
+  /** Resolves after the clip ends, fails, stalls, or is cancelled - never overlaps the next. */
+  private playLoaded(sound: Howl, generation: number): Promise<PlayResult> {
     return new Promise((resolve) => {
       if (generation !== this.generation) {
-        resolve();
+        resolve("cancelled");
         return;
       }
       let settled = false;
       let timeout: number | undefined;
-      const finish = () => {
+      let id: number | null = null;
+      const settle = (result: PlayResult) => {
         if (settled) return;
         settled = true;
         if (timeout !== undefined) window.clearTimeout(timeout);
-        sound.off("end", finish);
-        sound.off("playerror", finish);
-        sound.off("loaderror", finish);
-        if (this.activeFinish === finish) this.activeFinish = null;
+        sound.off("end", onEnd);
+        sound.off("playerror", onError);
+        sound.off("loaderror", onError);
+        if (this.activeFinish === cancel) this.activeFinish = null;
         if (this.active === sound) {
           this.active = null;
           this.activeId = null;
         }
-        resolve();
+        if (result !== "ended" && id !== null) {
+          try {
+            // Stopping here prevents a stalled clip from starting late and
+            // playing over the next announcement.
+            sound.stop(id);
+          } catch {
+            // Never started or already gone.
+          }
+        }
+        resolve(result);
       };
-      sound.once("end", finish);
-      sound.once("playerror", finish);
-      sound.once("loaderror", finish);
+      const onEnd = () => settle("ended");
+      const onError = () => settle("failed");
+      const cancel = () => settle("cancelled");
+      sound.once("end", onEnd);
+      sound.once("playerror", onError);
+      sound.once("loaderror", onError);
 
-      const id = sound.play();
-      if (id === undefined) {
-        finish();
+      try {
+        id = sound.play();
+      } catch {
+        id = null;
+      }
+      if (id === null || id === undefined) {
+        settle("failed");
         return;
       }
       this.active = sound;
       this.activeId = id;
-      this.activeFinish = finish;
-      timeout = window.setTimeout(finish, STALL_TIMEOUT_MS);
+      this.activeFinish = cancel;
+      timeout = window.setTimeout(() => settle("stalled"), PLAY_TIMEOUT_MS);
     });
   }
 }
 
 /**
- * One caller for the whole app: the selection screen warms the clips and the
- * game screen plays them without loading again.
+ * One caller for the whole app: the app shell warms the clips as soon as the
+ * player enters and the game screen plays them without loading again.
  */
 export const callerVoice = new BingoVoicePlayer();
