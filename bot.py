@@ -9,7 +9,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 
 from telegram import (
-    Update, KeyboardButton,
+    Update, KeyboardButton, CopyTextButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo,
 )
@@ -666,6 +666,25 @@ async def deposit_telebirr_name(update: Update, context: ContextTypes.DEFAULT_TY
     return DEPOSIT_AMOUNT
 
 
+DEPOSIT_COPY_LABELS = {
+    "en": "📋 Copy number",
+    "am": "📋 ቁጥሩን ኮፒ አድርግ",
+    "om": "📋 Lakkoofsa waraabi",
+    "so": "📋 Nuqul ka samee lambarka",
+    "ti": "📋 ቁጽሪ ቅዳ",
+}
+
+
+def _deposit_copy_markup(copy_value, language="en"):
+    """Keep the tappable one-tap copy button alongside the copyable code block."""
+    if not copy_value:
+        return None
+    label = DEPOSIT_COPY_LABELS.get(language, DEPOSIT_COPY_LABELS["en"])
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(label, copy_text=CopyTextButton(text=str(copy_value)))
+    ]])
+
+
 async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         amount = float(update.message.text.strip())
@@ -695,10 +714,16 @@ async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
             account_name=account_name, account_number=account_number,
             branch=branch, account_type=account_type,
         )
+        copy_value = account_number
     else:
         phone = get_bot_text("deposit_phone", db)
         payment_text = _payment_text(update, "deposit_send_to", db, amount=int(amount), phone=phone)
-    await update.effective_message.reply_text(payment_text, parse_mode="Markdown")
+        copy_value = phone
+    await update.effective_message.reply_text(
+        payment_text,
+        reply_markup=_deposit_copy_markup(copy_value, language),
+        parse_mode="Markdown",
+    )
     return DEPOSIT_TXN_NUMBER
 
 
@@ -717,6 +742,31 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     processing_message = await _send_processing_message(update.effective_message)
 
+    # Decline any transaction number that was already submitted (pending,
+    # approved, or rejected), regardless of user, case, or spacing. This runs
+    # before the admin-online check so a repeat submission is always rejected.
+    # The shared creator below repeats the check inside the atomic transaction
+    # so two concurrent submissions cannot both succeed.
+    from settlement import create_deposit, find_duplicate_deposit
+    try:
+        duplicate = find_duplicate_deposit(db, txn_number)
+    except Exception:
+        logger.exception("Could not check duplicate deposit transaction for user_id=%s", uid)
+        await _remove_processing_message(processing_message)
+        await update.effective_message.reply_text(
+            _payment_text(update, 'deposit_submit_failed', db),
+            reply_markup=MAIN_KEYBOARD,
+        )
+        return ConversationHandler.END
+    if duplicate:
+        await _remove_processing_message(processing_message)
+        await update.effective_message.reply_text(
+            _payment_text(update, 'deposit_duplicate_txn', db),
+            reply_markup=MAIN_KEYBOARD,
+        )
+        logger.info("Rejected duplicate deposit transaction for user_id=%s transaction_id=%s existing_deposit_id=%s", uid, txn_number, getattr(duplicate, "id", ""))
+        return ConversationHandler.END
+
     # Check admin online
     admin_online = await _is_admin_online()
     if not admin_online:
@@ -729,23 +779,6 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     amount = context.user_data.get('deposit_amount', 0)
     telebirr_name = context.user_data.get('telebirr_name', '')
-
-    # Keep this quick duplicate check for a friendly response, but the shared
-    # creator below is the authoritative atomic check for concurrent requests.
-    try:
-        dup = db.collection('deposits').where('transactionId', '==', txn_number).limit(1).get()
-    except Exception:
-        logger.exception("Could not check duplicate deposit transaction for user_id=%s", uid)
-        await _remove_processing_message(processing_message)
-        await update.effective_message.reply_text(
-            _payment_text(update, 'deposit_submit_failed', db),
-            reply_markup=MAIN_KEYBOARD,
-        )
-        return ConversationHandler.END
-    if dup:
-        await _remove_processing_message(processing_message)
-        await update.effective_message.reply_text(_payment_text(update, 'deposit_duplicate_txn', db), reply_markup=MAIN_KEYBOARD)
-        return ConversationHandler.END
 
     deposit_data = {
         'userId': str(uid),
@@ -761,7 +794,6 @@ async def deposit_txn_number(update: Update, context: ContextTypes.DEFAULT_TYPE)
         'processedAt': None,
         'adminNote': '',
     }
-    from settlement import create_deposit
     try:
         created = create_deposit(db, deposit_data)
     except Exception:

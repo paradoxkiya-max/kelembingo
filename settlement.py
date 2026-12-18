@@ -5,6 +5,9 @@ import math
 import uuid
 
 import firestore_db
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _already_processed(data):
@@ -46,30 +49,67 @@ def _active_round_state(active_ids):
     }
 
 
+def normalize_transaction_id(value):
+    """Canonical form used to catch duplicate references despite spacing/case."""
+    return "".join(str(value or "").split()).upper()
+
+
+def _duplicate_deposit_queries(db, raw_transaction_id, normalized_transaction_id):
+    """Yield equality queries covering new normalized and legacy raw fields."""
+    candidates = [("transactionIdNormalized", normalized_transaction_id)]
+    if raw_transaction_id:
+        candidates.append(("transactionId", raw_transaction_id))
+    if normalized_transaction_id and normalized_transaction_id != raw_transaction_id:
+        candidates.append(("transactionId", normalized_transaction_id))
+    seen = set()
+    for field, value in candidates:
+        if not value or (field, value) in seen:
+            continue
+        seen.add((field, value))
+        yield db.collection("deposits").where(field, "==", value).limit(1)
+
+
+def find_duplicate_deposit(db, transaction_id, transaction=None):
+    """Return the first existing deposit using this transaction reference."""
+    raw = str(transaction_id or "").strip()
+    normalized = normalize_transaction_id(raw)
+    if not normalized:
+        return None
+    for query in _duplicate_deposit_queries(db, raw, normalized):
+        if transaction is not None:
+            transaction.query(query)
+        existing = list(query.get())
+        if existing:
+            return existing[0]
+    return None
+
+
 def create_deposit(db, deposit_data):
     """Create one pending deposit per payment transaction ID."""
     if hasattr(db, "create_deposit"):
         return db.create_deposit(deposit_data)
     transaction_id = str(deposit_data.get("transactionId", "")).strip()
-    if len(transaction_id) < 3:
+    normalized_transaction_id = normalize_transaction_id(transaction_id)
+    if len(normalized_transaction_id) < 3:
         return {"ok": False, "error": "invalid_transaction_id"}
     amount = float(deposit_data.get("amount", 0) or 0)
     if not math.isfinite(amount) or amount < 10:
         return {"ok": False, "error": "invalid_amount"}
+    attempt_id = uuid.uuid4().hex
 
     def _apply(transaction):
-        query = db.collection("deposits").where("transactionId", "==", transaction_id).limit(1)
-        transaction.query(query)
-        existing = list(query.get())
-        if existing:
+        existing = find_duplicate_deposit(db, transaction_id, transaction=transaction)
+        if existing is not None:
             return {
                 "ok": False,
                 "error": "duplicate_txn",
-                "deposit_id": existing[0].id,
+                "deposit_id": existing.id,
             }
         ref = db.collection("deposits").document()
         transaction.set(ref, {
             **deposit_data,
+            "transactionId": transaction_id,
+            "transactionIdNormalized": normalized_transaction_id,
             "amount": amount,
             "status": "pending",
         })
@@ -79,13 +119,30 @@ def create_deposit(db, deposit_data):
             "status": "pending",
             "amount": amount,
             "transaction_id": transaction_id,
+            "attempt_id": attempt_id,
         }
 
-    return firestore_db.run_idempotent(
-        f"deposit-create:{transaction_id}",
+    stored = firestore_db.run_idempotent(
+        f"deposit-create:{normalized_transaction_id}",
         "deposit_create",
         _apply,
     )
+    # run_idempotent replays the first successful result for the same transaction
+    # key. That is a repeat submission, not a new deposit: decline it explicitly.
+    if stored.get("ok") and stored.get("attempt_id") != attempt_id:
+        logger.warning(
+            "Rejected duplicate deposit transaction=%s existing_deposit_id=%s",
+            normalized_transaction_id,
+            stored.get("deposit_id", ""),
+        )
+        return {
+            "ok": False,
+            "error": "duplicate_txn",
+            "deposit_id": stored.get("deposit_id", ""),
+        }
+    result = dict(stored)
+    result.pop("attempt_id", None)
+    return result
 
 
 def transfer_funds(db, sender_id, recipient_id, amount, idempotency_key=None):

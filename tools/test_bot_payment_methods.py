@@ -19,14 +19,28 @@ admin = (ROOT / "dashboard-react/client/src/pages/admin/AdminDashboard.tsx").rea
 gateway = (ROOT / "gateway_client.py").read_text(encoding="utf-8")
 api = (ROOT / "api/admin_api.py").read_text(encoding="utf-8")
 
-assert "CopyTextButton" not in bot
-assert "copy_markup" not in bot
+# Both copy affordances remain on deposit payment details: the native code
+# block (tap to copy inside Telegram) and the one-tap inline copy button.
+assert "CopyTextButton" in bot
+assert "copy_text=CopyTextButton(text=str(copy_value))" in bot
+assert "reply_markup=_deposit_copy_markup(copy_value, language)" in bot
+assert "DEPOSIT_COPY_LABELS" in bot
+for label_language in ("en", "am", "om", "so", "ti"):
+    assert f'"{label_language}":' in bot[bot.index("DEPOSIT_COPY_LABELS"):bot.index("def _deposit_copy_markup")], label_language
 assert "deposit_method_telebirr" in bot and "deposit_method_cbe" in bot
 assert "'paymentMethod': context.user_data.get('deposit_method', 'telebirr')" in bot
 assert '"paymentMethod": "payment_method"' in gateway
 assert "payment_method: str = \"telebirr\"" in api
 assert "'deposit_submit_failed'" in bot
 assert "deposit_cbe_account_number" in admin
+
+# Duplicate transaction/reference numbers are declined in the bot quick check
+# and again by the shared atomic creator/error mapping.
+assert "find_duplicate_deposit(db, txn_number)" in bot
+assert "'deposit_duplicate_txn'" in bot
+assert 'created.get("error") == "duplicate_txn"' in bot
+assert '"duplicate_transaction"' in gateway or "duplicate_transaction" in gateway
+assert "deposit-create:{normalized_transaction_id}" in (ROOT / "settlement.py").read_text(encoding="utf-8")
 
 required = ("deposit_choose_method", "deposit_send_cbe", "deposit_cbe_unconfigured")
 for language in ("en", "am", "om", "so", "ti"):

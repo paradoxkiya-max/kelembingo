@@ -613,7 +613,13 @@ class GatewayClient:
         except ValueError:
             payload = {"ok": False, "error": response.text[:200]}
         if response.status_code >= 400:
-            raise GatewayUnavailableError(payload.get("detail", "Gateway deposit creation failed"))
+            detail = payload.get("detail", "Gateway deposit creation failed") if isinstance(payload, dict) else "Gateway deposit creation failed"
+            # The internal endpoint reports a repeated transaction/reference as
+            # HTTP 400; the bot needs the structured duplicate error so it can
+            # decline with the localized duplicate message.
+            if response.status_code == 400 and str(detail) in {"duplicate_transaction", "duplicate_txn"}:
+                return {"ok": False, "error": "duplicate_txn"}
+            raise GatewayUnavailableError(detail)
         return payload
 
     def settle_deposit(self, deposit_id: str, status: str, note: str = "") -> dict:
