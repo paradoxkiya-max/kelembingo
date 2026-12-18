@@ -125,6 +125,48 @@ _LANGUAGE_BACK_PATTERN = "^(" + "|".join(
     re.escape(_action_label("back", code)) for code in LANGUAGES
 ) + ")$"
 
+# Top-level player requests (commands, menu buttons, language picker responses,
+# Cancel) start a fresh interaction. A guard in group -1 ends any conversation
+# that was still waiting for input so its state cannot swallow the new request
+# or treat it as an answer to the previous flow.
+_FRESH_CALLBACK_PATTERN = r"^(?:menu_|bal_|language_|subscription_)"
+_FRESH_TEXT_FILTER = (
+    filters.COMMAND
+    | filters.Regex(_LANGUAGE_BUTTON_PATTERN)
+    | filters.Regex(_LANGUAGE_BACK_PATTERN)
+    | filters.Regex("^Cancel$")
+    | filters.Regex(
+        r"(?i).*(?:balance|invite|instruction|help|support|contact|play|deposit|withdraw|transfer|bonus|register).*"
+    )
+)
+_FLOW_USER_DATA_KEYS = (
+    "deposit_method",
+    "deposit_amount",
+    "telebirr_name",
+    "withdraw_amount",
+    "withdraw_idempotency_key",
+    "transfer_to",
+    "transfer_to_name",
+    "transfer_amount",
+    "transfer_operation_key",
+    "convert_etb",
+    "convert_coins",
+    "convert_operation_key",
+)
+
+
+async def _begin_fresh_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Drop any interrupted flow so every new request is handled fresh."""
+    application = getattr(context, "application", None)
+    for conversation in getattr(application, "_flow_conversations", ()):
+        try:
+            key = conversation._get_key(update)
+            conversation._conversations.pop(key, None)
+        except Exception:
+            logger.debug("Could not clear conversation state", exc_info=True)
+    for key in _FLOW_USER_DATA_KEYS:
+        context.user_data.pop(key, None)
+
 
 async def _send_processing_message(message):
     """Acknowledge slower operations immediately without changing the final response."""
@@ -1597,6 +1639,7 @@ def create_application():
     app.add_handler(CommandHandler("invite", handle_invite))
     app.add_handler(CommandHandler("help", handle_instruction))
     app.add_handler(CommandHandler("cancel", cancel))
+    app.add_handler(MessageHandler(filters.Regex("^Cancel$"), cancel))
     app.add_handler(CommandHandler("support", handle_support_cmd))
     app.add_handler(CommandHandler("leaderboard", handle_leaderboard))
     app.add_handler(CommandHandler("history", handle_history))
@@ -1726,6 +1769,11 @@ def create_application():
         ],
     )
     app.add_handler(bonus_conv, group=6)
+    app._flow_conversations = (
+        reg_conv, deposit_conv, withdraw_conv, transfer_conv, bonus_conv,
+    )
+    app.add_handler(MessageHandler(_FRESH_TEXT_FILTER, _begin_fresh_request), group=-1)
+    app.add_handler(CallbackQueryHandler(_begin_fresh_request, pattern=_FRESH_CALLBACK_PATTERN), group=-1)
 
     # ─── New Inline Menu Callbacks ───
     app.add_handler(CallbackQueryHandler(handle_balance, pattern="^menu_balance$"))

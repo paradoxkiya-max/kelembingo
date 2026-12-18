@@ -594,7 +594,7 @@ _CONFIG_DEFAULTS = {
     'cfg_max_withdraw': 50000,
     'cfg_min_initial_deposit': 50,
     'cfg_max_withdraw_per_day': 3,
-    'cfg_withdraw_cooldown_hours': 4,
+    'cfg_withdraw_cooldown_hours': 1,
     'cfg_referral_bonus': 10,
     'cfg_bonus_to_etb_rate': 10,
     'cfg_support_username': 'Akisupports_bot',

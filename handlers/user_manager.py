@@ -161,7 +161,7 @@ class UserManager:
             max_withdraw = get_config_value('cfg_max_withdraw', self.db, as_type=int)
             min_initial_deposit = get_config_value('cfg_min_initial_deposit', self.db, as_type=int)
             max_per_day = get_config_value('cfg_max_withdraw_per_day', self.db, as_type=int)
-            cooldown_hours = get_config_value('cfg_withdraw_cooldown_hours', self.db, as_type=int)
+            cooldown_hours = max(get_config_value('cfg_withdraw_cooldown_hours', self.db, as_type=int) or 0, 0)
 
             user = await self.get_user(user_id)
             if not user:
@@ -233,7 +233,7 @@ class UserManager:
 
             try:
                 recent_docs = list(self.db.collection('withdrawals').where('userId', '==', str(user_id)).get())
-                if recent_docs:
+                if recent_docs and cooldown_hours > 0:
                     # Filter and sort safely
                     valid_docs = []
                     for doc in recent_docs:
