@@ -35,7 +35,9 @@ for language in ("am", "om", "so", "ti"):
     )
     assert "1234567890" in rendered and "100" in rendered
 
-assert DEFAULTS["deposit_cbe_account_number"] == ""
+assert DEFAULTS["deposit_cbe_account_name"] == "Fanueal molla"
+assert DEFAULTS["deposit_cbe_account_number"] == "1000771335571"
+assert DEFAULTS["deposit_phone"] == "0920825100"
 assert "deposit_cbe_account_number" not in AMHARIC_DEFAULTS
 assert "deposit_cbe_account_number" not in LOCALE_DEFAULTS["om"]
 
