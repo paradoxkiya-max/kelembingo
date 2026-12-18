@@ -9,7 +9,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 
 from telegram import (
-    Update, KeyboardButton, CopyTextButton,
+    Update, KeyboardButton,
     ReplyKeyboardMarkup, ReplyKeyboardRemove,
     InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo,
 )
@@ -695,19 +695,10 @@ async def deposit_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
             account_name=account_name, account_number=account_number,
             branch=branch, account_type=account_type,
         )
-        copy_value = account_number
     else:
         phone = get_bot_text("deposit_phone", db)
         payment_text = _payment_text(update, "deposit_send_to", db, amount=int(amount), phone=phone)
-        copy_value = phone
-    copy_label = {
-        "am": "📋 ቁጥሩን ኮፒ አድርግ", "om": "📋 Lakkoofsa waraabi",
-        "so": "📋 Nuqul ka samee lambarka", "ti": "📋 ቁጽሪ ቅዳ",
-    }.get(language, "📋 Copy account number")
-    copy_markup = InlineKeyboardMarkup([[
-        InlineKeyboardButton(copy_label, copy_text=CopyTextButton(text=copy_value))
-    ]])
-    await update.effective_message.reply_text(payment_text, reply_markup=copy_markup, parse_mode="Markdown")
+    await update.effective_message.reply_text(payment_text, parse_mode="Markdown")
     return DEPOSIT_TXN_NUMBER
 
 
