@@ -158,12 +158,15 @@ _FLOW_USER_DATA_KEYS = (
 async def _begin_fresh_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Drop any interrupted flow so every new request is handled fresh."""
     application = getattr(context, "application", None)
-    for conversation in getattr(application, "_flow_conversations", ()):
-        try:
-            key = conversation._get_key(update)
-            conversation._conversations.pop(key, None)
-        except Exception:
-            logger.debug("Could not clear conversation state", exc_info=True)
+    for handlers in getattr(application, "handlers", {}).values():
+        for conversation in handlers:
+            if not isinstance(conversation, ConversationHandler):
+                continue
+            try:
+                key = conversation._get_key(update)
+                conversation._conversations.pop(key, None)
+            except Exception:
+                logger.debug("Could not clear conversation state", exc_info=True)
     for key in _FLOW_USER_DATA_KEYS:
         context.user_data.pop(key, None)
 
@@ -1769,9 +1772,6 @@ def create_application():
         ],
     )
     app.add_handler(bonus_conv, group=6)
-    app._flow_conversations = (
-        reg_conv, deposit_conv, withdraw_conv, transfer_conv, bonus_conv,
-    )
     app.add_handler(MessageHandler(_FRESH_TEXT_FILTER, _begin_fresh_request), group=-1)
     app.add_handler(CallbackQueryHandler(_begin_fresh_request, pattern=_FRESH_CALLBACK_PATTERN), group=-1)
 
