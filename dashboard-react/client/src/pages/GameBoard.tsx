@@ -65,7 +65,7 @@ export default function GameBoard() {
   }, []);
 
   // Warm every clip while the round is still in selection, so each announcement
-  // starts instantly inside its five-second window.
+  // starts instantly inside its two-second window.
   useEffect(() => {
     if (voice) {
       voicePlayer.current?.preloadAll();
@@ -295,13 +295,28 @@ export default function GameBoard() {
     setMarked((old) => ({ ...old, [cardNumber]: new Set([...Array.from(old[cardNumber] || []), number]) }));
   }
 
-  if (!round) return <div className="flex min-h-[calc(100vh-56px)] flex-col items-center justify-center gap-3 px-6 text-center text-white/45">{loadError ? <><p className="text-sm text-red-300">{loadError}</p><button onClick={() => navigate("/", { replace: true })} className="rounded-xl bg-[#FF8C00] px-5 py-2.5 text-xs font-black text-white">{t("chooseStake")}</button></> : <><Loader2 className="h-5 w-5 animate-spin" /><p className="text-xs">{t("connecting")}</p></>}</div>;
+  if (!round) return <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 overflow-hidden px-6 text-center text-white/45">{loadError ? <><p className="text-sm text-red-300">{loadError}</p><button onClick={() => navigate("/", { replace: true })} className="rounded-xl bg-[#FF8C00] px-5 py-2.5 text-xs font-black text-white">{t("chooseStake")}</button></> : <><Loader2 className="h-5 w-5 animate-spin" /><p className="text-xs">{t("connecting")}</p></>}</div>;
 
   const isSpectator = !hasPlayerEntry || playerCartelaNumbers.length === 0;
   const roundStatusLabel = round.status === "completed" ? t("roundComplete") : round.status === "selecting" ? t("selection") : isSpectator ? t("spectating") : t("liveGame");
   const sharedDerashPool = roundDerashPool(round);
 
-  return <div className="flex min-h-[calc(100vh-56px)] flex-col bg-[linear-gradient(180deg,#0D1117_0%,#0A0F18_50%,#111827_100%)] px-2 py-1">
+  if (isSpectator && language === "am") {
+    return <AmharicSpectatorBoard
+      round={round}
+      roundId={roundId}
+      calledNumbers={calledNumbers}
+      called={called}
+      current={current}
+      voice={voice}
+      autoMark={autoMark}
+      setVoice={setVoice}
+      setAutoMark={setAutoMark}
+      t={t}
+    />;
+  }
+
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[linear-gradient(180deg,#0D1117_0%,#0A0F18_50%,#111827_100%)] px-2 py-1">
     <div className="mb-1 flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#1A1A2E]/60 px-3 py-1.5"><span className="text-[10px] font-black uppercase tracking-wider text-white/65">{roundStatusLabel}</span><span className="text-[10px] font-bold text-white/35">#{String(round.id || roundId).slice(0, 8)}</span></div>
     <div className="grid grid-cols-3 gap-1.5">{[[t("gameId"), `#${String(round.id || roundId).slice(0, 8)}`, "orange"], [t("cartelas"), round.player_count || 0, "green"], [t("bet"), etb(round.stake), "blue"], [t("pool"), etb(sharedDerashPool), "purple"], [t("called"), `${called.size}/75`, "teal"]].map(([label, value, tone]) => <div key={String(label)} className={`rounded-xl border px-2 py-1.5 ${toneClass(String(tone))}`}><p className="text-[8px] font-bold uppercase tracking-wider opacity-60">{label}</p><p className="mt-1 text-[10px] font-black">{value}</p></div>)}</div>
     {round.status === "selecting" && <div className="mt-1 rounded-xl border border-purple-400/30 bg-purple-500/20 px-4 py-2 text-center text-xs font-black text-purple-200">{t("starting")}</div>}
@@ -318,6 +333,39 @@ export default function GameBoard() {
 function CartelaLoadingCard({ number, t }: { number: number; t: (key: string) => string }) { return <div className="overflow-hidden rounded-xl border border-orange-400/30"><div className="bg-gradient-to-br from-[#FF8C00] to-[#FF6B00] py-1 text-center text-[10px] font-black tracking-wider text-white">{t("cartelaNo")}: {number}</div><div className="flex min-h-[118px] items-center justify-center gap-1.5 bg-[#1A1A2E] text-[9px] text-white/40"><Loader2 className="h-3 w-3 animate-spin text-[#FF8C00]" /> {t("syncingCard")}</div></div>; }
 
 function CartelaCard({ card, marked, called, onMark, t }: { card: Cartela; marked: Set<number>; called: Set<number>; onMark: (number: number) => void; t: (key: string) => string }) { const values = cardValues(card, card.number); return <div className="cartela-container overflow-hidden rounded-xl border border-orange-400/30"><div className="cartela-header bg-gradient-to-br from-[#FF8C00] to-[#FF6B00] py-1 text-center text-[10px] font-black tracking-wider text-white">{t("cartelaNo")}: {card.number}</div><div className="grid grid-cols-5 gap-px" style={{ background: "rgba(26,26,46,0.5)" }}>{letters.map((letter, index) => <div key={letter} className="py-0.5 text-center text-[8px] font-black text-white" style={{ background: colors[index] }}>{letter}</div>)}{values.map((number, index) => { const isMarked = marked.has(number) || index === 12; return <button key={`${card.number}-${index}`} onClick={() => onMark(number)} className={`cartela-cell aspect-square text-[9px] font-black transition-transform active:scale-90 ${isMarked ? "marked bg-gradient-to-br from-[#10B981] to-[#059669] text-white shadow-[0_0_8px_rgba(16,185,129,0.3)]" : "bg-[rgba(30,35,64,0.8)] text-white/75"}`} disabled={!called.has(number) && index !== 12}>{index === 12 ? "★" : number}</button>; })}</div></div>; }
+function AmharicSpectatorBoard({ round, roundId, calledNumbers, called, current, voice, autoMark, setVoice, setAutoMark, t }: { round: Round; roundId: string; calledNumbers: number[]; called: Set<number>; current: number | null; voice: boolean; autoMark: boolean; setVoice: (value: boolean) => void; setAutoMark: (value: boolean) => void; t: (key: string) => string }) {
+  const latestThree = calledNumbers.slice(-3);
+  const currentLetter = current ? letters[Math.floor((current - 1) / 15)] : "—";
+  const currentLabel = current ? `${currentLetter}-${current}` : "—";
+  const toggleVoice = () => {
+    const next = !voice;
+    setPlayerPreference("aki-bingo:sound", next ? "on" : "off");
+    setVoice(next);
+  };
+  return <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#C9A5DF] text-[#3D2B4F]">
+    <div className="shrink-0 bg-[linear-gradient(100deg,#5C4CE7_0%,#E96CB3_100%)] px-2.5 py-2">
+      <div className="grid grid-cols-4 gap-1.5 text-[10px] font-black">
+        <div className="rounded-full border border-white/20 bg-[#525BEA] px-2 py-2 text-center text-white">👥 ተጫዋቾች: {round.player_count || 0}</div>
+        <div className="rounded-full border border-white/20 bg-[#43BD89] px-2 py-2 text-center text-white">🪙 ድራሽ: {etb(roundDerashPool(round))}</div>
+        <div className="rounded-full border border-white/20 bg-[#F77B42] px-2 py-2 text-center text-white">💵 ውርርድ: {etb(round.stake)}</div>
+        <div className="rounded-full border border-white/20 bg-[#D94B9B] px-2 py-2 text-center text-white">📣 የወጡ: {called.size}</div>
+      </div>
+    </div>
+    <div className="flex min-h-0 flex-1 gap-2 overflow-hidden p-2">
+      <section className="flex w-[38%] min-h-0 flex-col rounded-xl bg-[#B995D4]/55 p-1.5 shadow-inner shadow-white/20">
+        <div className="grid grid-cols-5 gap-1 pb-1.5">{letters.map((letter, index) => <div key={letter} className="rounded-md py-2 text-center text-xs font-black text-white shadow-sm" style={{ background: colors[index] }}>{letter}</div>)}</div>
+        <div className="grid min-h-0 flex-1 grid-flow-col grid-cols-5 grid-rows-[repeat(15,minmax(0,1fr))] gap-1 overflow-hidden">{numbers.map((number) => <div key={number} className={`flex min-h-0 items-center justify-center rounded-md text-[11px] font-black shadow-sm ${called.has(number) ? "bg-[#F39A12] text-white" : "bg-[#F4F0F6] text-[#4D4653]"}`}>{number}</div>)}</div>
+      </section>
+      <section className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex shrink-0 items-center justify-between rounded-xl bg-[#7021A0] px-3 py-4 text-white shadow-sm"><span className="text-sm font-black">የአሁኑ ኳስ:</span><span className="flex h-14 w-14 items-center justify-center rounded-full border-4 border-white bg-[#F3A11B] text-xl font-black text-white shadow-md">{currentLabel}</span></div>
+        <div className="shrink-0 rounded-xl px-1 py-1 text-center"><p className="text-sm font-black text-[#5A386B]">የመጨረሻ 3 የወጡ</p><div className="mt-1 flex justify-center gap-3">{latestThree.length ? latestThree.map((number) => <span key={number} className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-[#1889D8] text-base font-black text-white shadow-md">{letters[Math.floor((number - 1) / 15)]}<span className="ml-0.5">-{number}</span></span>) : <span className="text-xs font-bold text-[#6A4B78]">እየጠበቁ ነው…</span>}</div></div>
+        <div className="grid shrink-0 grid-cols-2 gap-2 text-base font-black"><button type="button" onClick={() => setAutoMark(!autoMark)} className={`rounded-lg px-3 py-3 text-left shadow-sm ${autoMark ? "bg-[#22B85A] text-white" : "bg-[#A77DC0] text-[#563B64]"}`}>◉ Auto</button><button type="button" onClick={toggleVoice} className={`rounded-lg px-3 py-3 text-left shadow-sm ${voice ? "bg-[#16BD64] text-white" : "bg-[#A77DC0] text-[#563B64]"}`}>{voice ? "🔊" : "🔇"} Sound</button></div>
+        <div className="flex min-h-0 flex-1 items-start justify-center px-1 pt-4 text-center"><p className="whitespace-pre-line text-2xl font-black leading-[1.6] text-[#9A455C]">እየተመለከቱ ነው{`\n`}እባክዎን በቀጣዩ{`\n`}ዙር ይጫወቱ።</p></div>
+      </section>
+    </div>
+    <div className="shrink-0 px-2 pb-2 text-center text-[9px] font-bold text-[#76527F]">#{String(round.id || roundId).slice(0, 8)} · {t("spectating")}</div>
+  </div>;
+}
 function roundDerashPool(round: Round) { const cartelas = Math.max(0, Number(round.player_count) || 0); const stake = Math.max(0, Number(round.stake) || 0); if (round.status === "playing") return Math.round(cartelas * stake * 0.80 * 100) / 100; const authoritative = Number(round.derash); if (Number.isFinite(authoritative) && authoritative >= 0) return authoritative; return Math.round(cartelas * stake * 0.80 * 100) / 100; }
 function flattenCartela(card?: Cartela) { return cardValues(card, card?.number); }
 function toneClass(tone: string) { return tone === "orange" ? "border-[#FF8C00]/30 bg-[#FF8C00]/10 text-[#FF8C00]" : tone === "green" ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#34D399]" : tone === "blue" ? "border-[#3B82F6]/30 bg-[#3B82F6]/10 text-[#60A5FA]" : tone === "purple" ? "border-[#A855F7]/30 bg-[#A855F7]/10 text-[#C084FC]" : tone === "teal" ? "border-[#14B8A6]/30 bg-[#14B8A6]/10 text-[#2DD4BF]" : "border-red-400/30 bg-red-500/10 text-red-300"; }

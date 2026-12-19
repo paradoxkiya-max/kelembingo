@@ -848,7 +848,7 @@ _last_broadcast_fingerprints = {}
 _BROADCAST_FINGERPRINT_LIMIT = 4096
 
 # BINGO_NUMBERS and NUMBER_CALL_INTERVAL come from game.round_engine so the
-# caller board order and the 5s cadence exist in exactly one place.
+# caller board order and the 2s cadence exist in exactly one place.
 
 # Cartela generation progress tracking
 _cartela_gen_progress = {"status": "idle", "generated": 0, "total": 500, "error": None}
@@ -1059,7 +1059,7 @@ async def _game_loop(round_id: str):
 
             await asyncio.sleep(1)
 
-        # Now call numbers every 5 seconds
+        # Now call numbers every 2 seconds
         called = []
         while True:
             round_doc = await _db(lambda: db.collection('rounds').document(round_id).get())
@@ -1085,10 +1085,10 @@ async def _game_loop(round_id: str):
                     await broadcast_event('rounds', round_id)
                 return
 
-            # Keep a visible five-second countdown between calls. Prefer the
+            # Keep a visible two-second countdown between calls. Prefer the
             # durable deadline written with the previous number. If computation or
             # database work caused that deadline to pass, re-anchor the next call to
-            # now + 5s instead of broadcasting a nearly-expired 0s/1s deadline.
+            # now + 2s instead of broadcasting a nearly-expired 0s/1s deadline.
             now = datetime.now(tz=timezone.utc)
             called_count = len(data.get('called_numbers', []))
             deadline = _parse_dt(data.get('next_number_at'))
