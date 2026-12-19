@@ -110,7 +110,7 @@ const copy: Record<PlayerLanguage, Record<string, string>> = {
     gameId: "ጨዋታ", cartelas: "ካርዶች", bet: "ውርርድ", pool: "የድራሽ ገንዘብ", called: "የወጡ",
     waiting: "በመጠበቅ ላይ", numberCalled: "ቁጥር ወጥቷል", starting: "ጨዋታው በቅርቡ ይጀምራል · ቀጣዩ ቁጥር በራስ ሰር ይወጣል",
     voice: "የቁጥር ድምጽ", music: "ሙዚቃ", autoMark: "በራስ ሰር ምልክት", leave: "ውጣ",
-    spectatingMode: "እንግዲህ ይመልከቱ", spectatingHelp: "እንደገናም\nበቀጣዩ ይጫወቱ።", cartelaNo: "የካርድ ቁጥር", syncingCard: "ካርዱ እየተመሳሰለ ነው", syncing: "ካርዱ እየተመሳሰለ ነው",
+    spectatingMode: "እባክዎ ይህ ጨዋታ", spectatingHelp: "እስክሚጠናቀቅ\nበትግስት ይጠብቁ።", cartelaNo: "የካርድ ቁጥር", syncingCard: "ካርዱ እየተመሳሰለ ነው", syncing: "ካርዱ እየተመሳሰለ ነው",
      settingsSubtitle: "የአኪ ቢንጎ ልምድዎን ያበጁ", preferences: "ምርጫዎች", sound: "ድምጽ", enabled: "ነቅቷል", muted: "ጸጥ ብሏል", nightMode: "የሌሊት ሁነታ", dark: "ጨለማ", light: "ብርሃን", language: "ቋንቋ", information: "መረጃ", gameRules: "የጨዋታ ህጎች", cardSelection: "ካርድ መምረጥ", cardSelectionDesc: "በምርጫ ጊዜ እስከ ሁለት ካርዶችን ይምረጡ።", gameplay: "የጨዋታ ሂደት", gameplayDesc: "ከ1 እስከ 75 ያሉ ቁጥሮች በቀጥታ ይወጣሉ።", winningPatterns: "የማሸነፊያ ቅጦች", winningPatternsDesc: "ረድፍ፣ አምድ፣ ዲያጎናል ወይም አራቱን ማዕዘኖች ያጠናቅቁ።", claiming: "ሽልማት ማግኘት", claimingDesc: "ቅጹ ሲጠናቀቅ BINGO ይጫኑ።", fairPlay: "ፍትሃዊ ጨዋታ", fairPlayDesc: "የሐሰት ጥያቄዎች ውድቅ ይሆናሉ።", chooseStake: "ውርርድ ይምረጡ", connecting: "ከቀጥታ ዙሩ ጋር በመገናኘት ላይ…", updateLanguage: "ቋንቋ ተቀይሯል",
      tagline: "ተጫወቱና ያሸንፉ!", welcome: "እንኳን ወደ", pickStake: "ውርርድዎን ይምረጡና ይጫወቱ!", hello: "ሰላም",
      openTelegram: "ለመጫወት በቴሌግራም ውስጥ ይክፈቱ", connectingAccount: "የቴሌግራም መለያ በመገናኘት ላይ…",
