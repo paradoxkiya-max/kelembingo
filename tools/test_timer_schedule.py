@@ -16,7 +16,7 @@ now = datetime.now(tz=timezone.utc)
 
 # A start time one interval ago should yield a full interval from now, not an
 # already-expired anchored timestamp.
-late_start = now - timedelta(seconds=2)
+late_start = now - timedelta(seconds=3)
 for helper in (_grid_next_number_at, _next_number_at):
     deadline = helper(late_start, 1)
     remaining = (deadline - datetime.now(tz=timezone.utc)).total_seconds()
@@ -26,7 +26,7 @@ for helper in (_grid_next_number_at, _next_number_at):
 future_start = now + timedelta(seconds=20)
 for helper in (_grid_next_number_at, _next_number_at):
     deadline = helper(future_start, 1)
-    expected = future_start + timedelta(seconds=4)
+    expected = future_start + timedelta(seconds=6)
     assert abs((deadline - expected).total_seconds()) < 0.1, (helper.__name__, deadline, expected)
 
-print("two-second timer schedule regression check: PASS")
+print("three-second timer schedule regression check: PASS")

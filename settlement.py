@@ -339,7 +339,7 @@ def _next_number_at(started_at, call_count):
     """Compute a future next-number deadline without publishing 0s/1s."""
     from datetime import timedelta
     now = datetime.now(tz=timezone.utc)
-    minimum_deadline = now + timedelta(seconds=2)
+    minimum_deadline = now + timedelta(seconds=3)
     if isinstance(started_at, str):
         try:
             started_at = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
@@ -349,7 +349,7 @@ def _next_number_at(started_at, call_count):
         return minimum_deadline
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=timezone.utc)
-    anchored_deadline = started_at + timedelta(seconds=2 * (int(call_count) + 1))
+    anchored_deadline = started_at + timedelta(seconds=3 * (int(call_count) + 1))
     return max(anchored_deadline, minimum_deadline)
 
 
@@ -438,7 +438,7 @@ def join_round(
                     started_at = None
             if isinstance(started_at, datetime) and started_at.tzinfo is None:
                 started_at = started_at.replace(tzinfo=timezone.utc)
-            grace_ended = not isinstance(started_at, datetime) or datetime.now(tz=timezone.utc) > started_at + timedelta(seconds=2)
+            grace_ended = not isinstance(started_at, datetime) or datetime.now(tz=timezone.utc) > started_at + timedelta(seconds=3)
             if called or grace_ended or not set(added_cartelas).issubset(allowed_numbers):
                 return {"error": "Round is no longer accepting players"}
         elif status != "selecting":

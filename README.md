@@ -33,7 +33,7 @@ site).
 ## Features
 
 - 🎮 **Live multiplayer Bingo** — automatic rounds per stake, 35s selection
-  window, a number called every 2s, single-winner resolution.
+  window, a number called every 3s, single-winner resolution.
 - 💸 **Wallets & payments** — TeleBirr-based deposits and withdrawals with
   admin approval, per-day limits, cooldowns, and minimum thresholds.
 - 👥 **Invitations** — personal referral links to invite friends (invitation
@@ -177,7 +177,7 @@ users**.
 - Stakes: **10** or **20 ETB** (`VALID_STAKES`).
 - Selection window: **35 seconds** to pick cartelas.
 - Up to **2 cartelas** per player per round.
-- A new number is called every **2 seconds**.
+- A new number is called every **3 seconds**.
 - Rounds resolve within **15–30 calls** (smart predictor keeps games snappy).
 - Winner takes the **Derash = 75%** of the total stake pool.
 

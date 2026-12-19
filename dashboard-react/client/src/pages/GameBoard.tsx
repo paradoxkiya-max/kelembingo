@@ -65,7 +65,7 @@ export default function GameBoard() {
   }, []);
 
   // Warm every clip while the round is still in selection, so each announcement
-  // starts instantly inside its two-second window.
+  // starts instantly inside its three-second window.
   useEffect(() => {
     if (voice) {
       voicePlayer.current?.preloadAll();

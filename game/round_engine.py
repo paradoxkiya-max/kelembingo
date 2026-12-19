@@ -40,7 +40,7 @@ VALID_STAKES = [10, 20]
 DERASH_RATIO = 0.80             # 80% of pool is paid as Derash
 ADMIN_CUT_RATIO = 0.20          # 20% of pool goes to admin
 SELECTION_DURATION = 45          # seconds for card selection phase
-NUMBER_CALL_INTERVAL = 2        # seconds between each called number (2s countdown)
+NUMBER_CALL_INTERVAL = 3        # seconds between each called number (3s countdown)
 MAX_CARTELAS_PER_PLAYER = 2
 # Keep the server's caller-board order explicit. The UI renders these five
 # groups vertically under B/I/N/G/O; winner prediction must use the same
@@ -122,7 +122,7 @@ def _parse_dt(value):
 
 def _grid_next_number_at(game_started_at, calls_made: int) -> datetime:
     """
-    Strict 2s cadence: the deadline for the NEXT call is anchored to the round's
+    Strict 3s cadence: the deadline for the NEXT call is anchored to the round's
     game_started_at, not to when the previous call finished. This keeps intervals
     exactly NUMBER_CALL_INTERVAL apart across the whole round (no drift) and makes
     every device's countdown agree on the same absolute timeline.
@@ -903,7 +903,7 @@ class RoundEngine:
         """Call the next number for the round.
 
         Runs the CPU-heavy predictor in a worker thread so the asyncio event loop
-        stays responsive — this keeps Socket.IO broadcasts and the 2s cadence tight.
+        stays responsive — this keeps Socket.IO broadcasts and the 3s cadence tight.
         """
         return await asyncio.to_thread(self._call_number_sync, round_id)
 
