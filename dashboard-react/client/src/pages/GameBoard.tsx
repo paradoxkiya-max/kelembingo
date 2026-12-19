@@ -44,7 +44,7 @@ export default function GameBoard() {
   // WinnerAnnouncement renders the authoritative server payout as PRIZE PER WINNER.
   const [winnerAnnouncement, setWinnerAnnouncement] = useState<(WinnerAnnouncementData & { key: string }) | null>(null);
   const [winnerCartela, setWinnerCartela] = useState<Cartela | null>(null);
-  const [returnCountdown, setReturnCountdown] = useState(10);
+  const [returnCountdown, setReturnCountdown] = useState(4);
   const previousCalled = useRef<number[] | null>(null);
   const audioSessionId = useRef(0);
   const announcedWinner = useRef("");
@@ -281,7 +281,7 @@ export default function GameBoard() {
   useEffect(() => {
     if (!winnerAnnouncement) return;
     void prewarmSelectionRound(Math.max(10, Number(round?.stake) || 10)).catch(() => undefined);
-    setReturnCountdown(10);
+    setReturnCountdown(4);
     const timerId = window.setInterval(() => setReturnCountdown((seconds) => seconds > 0 ? seconds - 1 : 0), 1000);
     return () => window.clearInterval(timerId);
   }, [winnerAnnouncement?.key]);
